@@ -58,9 +58,13 @@ export async function main(args: string[], ask: StoreClient = localStore, manife
     const product = opts['--name'] ? '' : (opts['--product'] ?? productName());
     const names = new Map(roles.map(key => [key, appName(product, key, opts['--name'])])); // check every name before any GitHub step
     // Re-running setup after a partial run only makes the bots that are still missing.
-    const existing = new Set(await ask<string[]>({ type: 'roles' }));
+    const existing = new Map((await ask<{ agent: string; name: string }[]>({ type: 'roles' })).map(r => [r.agent, r.name]));
     for (const key of roles) {
-      if (existing.has(key)) { console.log(`${key}: already set up (botbadge remove ${key} to redo it)`); continue; }
+      const had = existing.get(key);
+      if (had !== undefined && had !== names.get(key)) throw new Error(`${key} is already set up as "${had}". Run botbadge remove ${key} first to rename it.`);
+    }
+    for (const key of roles) {
+      if (existing.has(key)) { console.log(`${key}: already set up as "${existing.get(key)}"`); continue; }
       const r = role(key);
       const name = names.get(key)!;
       const manifest = await manifestFlow({ owner: namespace, org: opts['--org'], name, description: `${r.title}: ${r.does}`, permissions: { ...r.permissions } });

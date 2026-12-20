@@ -9,7 +9,7 @@ import { appName, slugFor, ROLES } from '../src/naming.js';
 import { appJwt, github, type GitHubClient } from '../src/github.js';
 import { encryptionKey } from '../src/keychain.js';
 import { locations } from '../src/paths.js';
-import { Store, type Token, type Request } from '../src/store.js';
+import { Store, withLock, type Token, type Request } from '../src/store.js';
 import type { StoreClient } from '../src/client.js';
 import { botEnvironment, credential, repoFromRemote, runBot } from '../src/run.js';
 import { main } from '../src/index.js';
@@ -264,6 +264,7 @@ test('setup: empty or repeated roles refuse; a re-run only makes the missing bot
     const made: string[] = [];
     await main(['setup', '--product', 'Relay', '--org', 'pd'], client(store), async input => { made.push(input.name); return flow(input); });
     assert.deepEqual(made, ['Relay Software Engineer', 'Relay Release Engineer']);
+    await assert.rejects(main(['setup', '--roles', 'code-reviewer', '--name', 'Relay Code Review', '--org', 'pd'], client(store), flow), /already set up as "Relay Code Reviewer"/);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 test('two store copies never clobber each other; a removed role stops minting at once', async () => {
@@ -274,16 +275,27 @@ test('two store copies never clobber each other; a removed role stops minting at
     await a.handle(registration);
     await b.handle({ ...registration, agent: 'code-reviewer', name: 'Relay Code Reviewer', manifest: { ...registration.manifest, slug: 'relay-code-reviewer' } });
     await a.handle(tokenRequest);
-    assert.deepEqual((await b.handle({ type: 'roles' }) as string[]).sort(), ['code-reviewer', 'software-engineer']);
+    assert.deepEqual((await b.handle({ type: 'roles' }) as {agent: string}[]).map(r => r.agent).sort(), ['code-reviewer', 'software-engineer']);
     await b.handle({ type: 'remove', agent: 'software-engineer' });
     await assert.rejects(a.handle(tokenRequest), /Unknown agent/);
-    assert.deepEqual(await a.handle({ type: 'roles' }), ['code-reviewer']);
+    assert.deepEqual(await a.handle({ type: 'roles' }), [{ agent: 'code-reviewer', name: 'Relay Code Reviewer' }]);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 test('never makes a new key when bots are already saved', () => {
   const dir = temp();
   try {
     assert.throws(() => encryptionKey(dir, { load: () => undefined, save: () => assert.fail('must not save') }, () => undefined, true), /refusing to make a new key/);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+test('the lock: one holder at a time, a crashed holder is reported and never auto-deleted', () => {
+  const dir = temp();
+  try {
+    assert.equal(withLock(dir, () => withLock.length), 2);
+    writeFileSync(path.join(dir, 'botbadge.lock'), '999999999 dead');
+    assert.throws(() => withLock(dir, () => assert.fail('must not run')), /stopped while saving/);
+    assert.ok(existsSync(path.join(dir, 'botbadge.lock')));
+    writeFileSync(path.join(dir, 'botbadge.lock'), `${process.pid} alive`);
+    assert.throws(() => withLock(dir, () => assert.fail('must not run'), 200), /busy/);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 test('Linux and Windows data folders', () => {
