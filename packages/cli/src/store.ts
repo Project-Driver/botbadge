@@ -8,16 +8,16 @@ import { locations } from './paths.js';
 import type { ManifestResult } from './manifest.js';
 
 // agent = the role key (software-engineer, code-reviewer, release-engineer); permissions come from the role.
-export interface AgentInfo { agent: string; machine: string; name: string; appId: number; slug: string; clientId: string; permissions: Permissions; installs: number[] }
+export interface AgentInfo { agent: string; machine: string; name: string; appId: number; slug: string; clientId: string; permissions: Permissions; installs: number[]; paused?: boolean }
 interface Stored extends AgentInfo { encrypted: string }
 export interface Token { token: string; expiresAt: number; slug: string; botUserId: number }
-export type Request = { type: 'list' | 'roles' } |{ type: 'add'; agent: string; machine: string; name: string; manifest: ManifestResult } | { type: 'remove'; agent: string } | { type: 'token'; agent: string; repo: string };
+export type Request = { type: 'list' | 'roles' } |{ type: 'add'; agent: string; machine: string; name: string; manifest: ManifestResult } | { type: 'remove'; agent: string } | { type: 'pause'; agent: string; paused: boolean } | { type: 'token'; agent: string; repo: string };
 export function validateRepo(repo: string): string {
   if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo) || repo.split('/').some(x => x === '.' || x === '..')) throw new Error('Expected GitHub repository owner/name');
   return repo.toLowerCase();
 }
-function publicInfo({ agent, machine, name, appId, slug, clientId, permissions, installs }: Stored): AgentInfo {
-  return { agent, machine, name, appId, slug, clientId, permissions, installs };
+function publicInfo({ agent, machine, name, appId, slug, clientId, permissions, installs, paused }: Stored): AgentInfo {
+  return { agent, machine, name, appId, slug, clientId, permissions, installs, paused: paused === true };
 }
 /**
  * One lock for every change to ~/.botbadge (saved bots and the first-time key). Only its owner ever removes it; a
@@ -107,6 +107,15 @@ export class Store {
         });
         return publicInfo(record);
       }
+      case 'pause': {
+        // The pause switch: a paused bot gets no new access at all until unpaused (checked on every token request).
+        await this.change(records => {
+          if (!records.some(r => r.agent === request.agent)) throw new Error('Unknown agent');
+          return records.map(r => r.agent === request.agent ? { ...r, paused: request.paused === true } : r);
+        });
+        this.cache.clear();
+        return true;
+      }
       case 'remove': {
         await this.change(records => {
           if (!records.some(r => r.agent === request.agent)) throw new Error('Unknown agent');
@@ -122,6 +131,7 @@ export class Store {
   private async token(agent: string, repo: string): Promise<Token> {
     const record = this.records.find(r => r.agent === agent);
     if (!record) throw new Error('Unknown agent');
+    if (record.paused) throw new Error(`${record.name} is paused. Run botbadge unpause ${agent} to let it work again.`);
     // Cached tokens belong to this exact registration: a removed or re-registered role never reuses an old token.
     const key = `${agent}\0${repo}\0${record.appId}\0${record.encrypted.slice(0, 24)}`;
     const previous = this.cache.get(key);

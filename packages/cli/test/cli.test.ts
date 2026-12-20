@@ -11,9 +11,10 @@ import { encryptionKey } from '../src/keychain.js';
 import { locations } from '../src/paths.js';
 import { Store, withLock, type Token, type Request } from '../src/store.js';
 import type { StoreClient } from '../src/client.js';
-import { botEnvironment, credential, repoFromRemote, runBot } from '../src/run.js';
+import { botEnvironment, credential, readLog, repoFromRemote, runBot } from '../src/run.js';
 import { main } from '../src/index.js';
 
+process.env.BOTBADGE_HOME = mkdtempSync(path.join(os.tmpdir(), 'botbadge-home-'));
 const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 const registration = { type: 'add', agent: 'software-engineer', machine: 'mammoth', name: 'Relay Software Engineer', manifest: { appId: 123, slug: 'relay-software-engineer', pem, clientId: 'client' } } as const;
 const tokenRequest = { type: 'token', agent: 'software-engineer', repo: 'pd/relay' } as const;
@@ -310,9 +311,62 @@ test('a bot is never saved under a key that changed meanwhile', async () => {
     assert.deepEqual(await store.handle({ type: 'roles' }), [{ agent: 'software-engineer', name: 'Relay Software Engineer' }]);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
+test('who-ran-it line on every bot commit, even with --no-verify; repo hooks still run', () => {
+  const dir = temp();
+  try {
+    const repo = path.join(dir, 'repo'); mkdirSync(repo);
+    const git = (args: string[], env?: NodeJS.ProcessEnv) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env });
+    assert.equal(git(['init', '--quiet']).status, 0);
+    const marker = path.join(dir, 'repo-hook-ran');
+    writeFileSync(path.join(repo, '.git', 'hooks', 'pre-commit'), `#!/bin/sh
+touch '${marker}'
+`, { mode: 0o755 });
+    const envdir = mkdtempSync(path.join(dir, 'env-'));
+    const env = botEnvironment('software-engineer', 'pd/relay', fixtureToken, envdir, process.env, 'Codex');
+    assert.equal(git(['commit', '--allow-empty', '-q', '-m', 'first'], env).status, 0);
+    assert.ok(existsSync(marker), 'repo pre-commit hook still runs');
+    assert.equal(git(['commit', '--allow-empty', '-q', '--no-verify', '-m', 'second'], env).status, 0);
+    const host = os.hostname().split('.')[0].replace(/[^A-Za-z0-9 ._-]/g, '');
+    for (const ref of ['HEAD', 'HEAD~1']) {
+      const msg = git(['log', '-1', '--format=%B%n%an', ref]).stdout;
+      assert.match(msg, new RegExp(`Ran-on: ${host}`));
+      assert.match(msg, /Engine: Codex/);
+      assert.match(msg, /relay-software-engineer\[bot\]/);
+    }
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+test('pause switch: a paused bot gets no access until unpaused; pause all works', async () => {
+  const dir = temp();
+  try {
+    const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, []));
+    await store.handle(registration);
+    await store.handle(tokenRequest);
+    assert.equal(await main(['pause', 'all'], client(store)), 0);
+    await assert.rejects(store.handle(tokenRequest), /Relay Software Engineer is paused.*botbadge unpause software-engineer/);
+    assert.equal((await store.handle({ type: 'list' }) as {paused: boolean}[])[0].paused, true);
+    assert.equal(await main(['unpause', 'software-engineer'], client(store)), 0);
+    await store.handle(tokenRequest);
+    await assert.rejects(main(['pause', 'fixer'], client(store)), /Unknown role/);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+test('activity log: every run and every refusal is recorded locally', async () => {
+  const dir = temp(); const logFile = path.join(dir, 'log.jsonl');
+  try {
+    const ok: StoreClient = async <T>() => fixtureToken as T;
+    const paused: StoreClient = async () => { throw new Error('Relay Software Engineer is paused.'); };
+    assert.equal(await runBot('software-engineer', 'pd/relay', [process.execPath, '-e', 'process.exit(0)'], ok, undefined, dir, logFile), 0);
+    assert.equal(await runBot('software-engineer', 'pd/relay', [process.execPath, '-e', 'process.exit(3)'], ok, undefined, dir, logFile), 3);
+    await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], paused, undefined, dir, logFile), /paused/);
+    const entries = readLog(logFile);
+    assert.deepEqual(entries.map(e => e.result), ['ok', 'exit 3', 'refused: Relay Software Engineer is paused.']);
+    assert.ok(entries.every(e => e.role === 'software-engineer' && e.repo === 'pd/relay' && e.folder === dir));
+    assert.equal(statSync(logFile).mode & 0o777, 0o600);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
 test('Linux and Windows data folders', () => {
-  assert.deepEqual(locations('linux', '/home/omar'), {data:'/home/omar/.botbadge'});
-  assert.deepEqual(locations('win32', 'C:\\Users\\Omar'), {data:'C:\\Users\\Omar\\.botbadge'});
+  assert.deepEqual(locations('linux', '/home/omar', {}), {data:'/home/omar/.botbadge'});
+  assert.deepEqual(locations('win32', 'C:\\Users\\Omar', {}), {data:'C:\\Users\\Omar\\.botbadge'});
+  assert.deepEqual(locations('linux', '/home/omar', { BOTBADGE_HOME: '/srv/botbadge' }), {data:'/srv/botbadge'});
 });
 test('keychain interface and fallback key file warning and permissions', () => {
   const dir = temp(); const warnings: string[] = []; const warn = (value:string) => warnings.push(value);

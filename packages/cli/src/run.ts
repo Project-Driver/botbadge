@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { StoreClient } from './client.js';
 import { validateRepo, type Token } from './store.js';
+import { locations } from './paths.js';
 
 export function repoFromRemote(remote: string): string {
   const match = remote.trim().match(/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+\/[^/]+?)(?:\.git)?\/?$/i);
@@ -19,7 +20,42 @@ export function resolveRepo(repo?: string): string {
 }
 const shellQuote = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
 const helper = `!${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new URL('./index.js', import.meta.url)))} credential`;
-export function botEnvironment(agent: string, repo: string, token: Token, dir: string, inherited = process.env): NodeJS.ProcessEnv {
+
+// Client-side git hooks. BotBadge points git at its own hooks folder for the run; each hook first runs the repo's own
+// hook of the same name (from the repo's core.hooksPath or .git/hooks), so repo hooks keep working unchanged.
+const HOOKS = ['applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit', 'prepare-commit-msg',
+  'commit-msg', 'post-commit', 'pre-rebase', 'post-checkout', 'post-merge', 'pre-push', 'post-rewrite', 'pre-auto-gc',
+  'reference-transaction', 'post-index-change', 'sendemail-validate'];
+const FIND_REPO_HOOKS = `orig=$(git config --local --get core.hooksPath 2>/dev/null)
+if [ -z "$orig" ]; then orig="$(git rev-parse --git-common-dir)/hooks"; fi
+case "$orig" in /*|[A-Za-z]:*) ;; *) orig="$(git rev-parse --show-toplevel)/$orig" ;; esac
+`;
+/**
+ * The "who ran it" line: prepare-commit-msg (which still runs with --no-verify) adds
+ * "Ran-on: <machine>" and, when known, "Engine: <AI tool>" to every commit the bot makes.
+ */
+function writeHooks(dir: string): string {
+  const hooks = path.join(dir, 'hooks');
+  mkdirSync(hooks, { mode: 0o700 });
+  for (const name of HOOKS) {
+    const body = name === 'prepare-commit-msg'
+      ? `${FIND_REPO_HOOKS}if [ -x "$orig/${name}" ]; then "$orig/${name}" "$@" || exit $?; fi
+set -- "$1"
+[ -n "$BOTBADGE_RAN_ON" ] && git interpret-trailers --in-place --if-exists replace --trailer "Ran-on: $BOTBADGE_RAN_ON" "$1"
+[ -n "$BOTBADGE_ENGINE" ] && git interpret-trailers --in-place --if-exists replace --trailer "Engine: $BOTBADGE_ENGINE" "$1"
+exit 0
+`
+      : `${FIND_REPO_HOOKS}if [ -x "$orig/${name}" ]; then exec "$orig/${name}" "$@"; fi
+exit 0
+`;
+    writeFileSync(path.join(hooks, name), `#!/bin/sh\n# BotBadge: run the repo's own ${name} hook${name === 'prepare-commit-msg' ? ', then add the who-ran-it line' : ''}.\n${body}`, { mode: 0o755 });
+  }
+  return hooks;
+}
+/** Plain one-word labels for the who-ran-it line (no newlines or shell surprises). */
+const label = (value: string | undefined) => (value ?? '').replace(/[^A-Za-z0-9 ._-]/g, '').trim().slice(0, 40);
+
+export function botEnvironment(agent: string, repo: string, token: Token, dir: string, inherited = process.env, engine = inherited.BOTBADGE_ENGINE): NodeJS.ProcessEnv {
   const env = { ...inherited };
   for (const key of Object.keys(env)) {
     if (/^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|SSH_AUTH_SOCK|GIT_CONFIG.*|GIT_SSH.*|GIT_ASKPASS|SSH_ASKPASS|GIT_TERMINAL_PROMPT|GH_HOST|GH_REPO|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_NAMESPACE|GIT_INDEX_FILE|GIT_OBJECT_DIRECTORY|GIT_ALTERNATE_OBJECT_DIRECTORIES|GIT_CEILING_DIRECTORIES|GIT_DISCOVERY_ACROSS_FILESYSTEM)$/i.test(key)) delete env[key];
@@ -32,7 +68,7 @@ export function botEnvironment(agent: string, repo: string, token: Token, dir: s
   const settings: [string, string][] = [
     ['user.name', name], ['user.email', email], ['credential.helper', ''], ['credential.helper', helper],
     ['url.https://github.com/.insteadOf', 'git@github.com:'], ['url.https://github.com/.insteadOf', 'ssh://git@github.com/'],
-    ['core.askPass', ''], ['http.extraHeader', ''],
+    ['core.askPass', ''], ['http.extraHeader', ''], ['core.hooksPath', writeHooks(dir)],
   ];
   writeFileSync(global, '', { mode: 0o600 });
   for (const [key, value] of settings) {
@@ -41,7 +77,7 @@ export function botEnvironment(agent: string, repo: string, token: Token, dir: s
   }
   // Command-scope settings also override credential helpers and identities in repo-local config.
   settings.forEach(([key, value], index) => { env[`GIT_CONFIG_KEY_${index}`] = key; env[`GIT_CONFIG_VALUE_${index}`] = value; });
-  Object.assign(env, { GIT_CONFIG_COUNT: String(settings.length), GH_TOKEN: token.token, GITHUB_TOKEN: token.token, GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', GIT_SSH_COMMAND: 'false', GIT_TERMINAL_PROMPT: '0', GH_CONFIG_DIR: gh, GH_PROMPT_DISABLED: '1', BOTBADGE_AGENT: agent, BOTBADGE_REPO: repo, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email });
+  Object.assign(env, { GIT_CONFIG_COUNT: String(settings.length), GH_TOKEN: token.token, GITHUB_TOKEN: token.token, GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', GIT_SSH_COMMAND: 'false', GIT_TERMINAL_PROMPT: '0', GH_CONFIG_DIR: gh, GH_PROMPT_DISABLED: '1', BOTBADGE_AGENT: agent, BOTBADGE_REPO: repo, BOTBADGE_RAN_ON: label(os.hostname().split('.')[0]), BOTBADGE_ENGINE: label(engine), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email });
   return env;
 }
 /**
@@ -73,13 +109,30 @@ export function assertNoRepoCredentials(cwd = process.cwd()): void {
   const urls = read('^(remote\\..*\\.(push)?url|url\\..*\\.(push)?insteadof)$');
   if (/:\/\/[^/\s]*@/.test(urls.replace(/ssh:\/\/git@/gi, ''))) throw new Error('Refusing to run: a remote URL in this repo has a user or token embedded in it. Use a plain https://github.com/owner/name URL.');
 }
-export async function runBot(agent: string, repo: string, command: string[], ask: StoreClient, spawnChild = spawn, cwd = process.cwd()): Promise<number> {
+/** The activity log: one JSON line per run in ~/.botbadge/log.jsonl (0600). Local only, never sent anywhere. */
+export interface LogEntry { time: string; role: string; repo: string; command: string; folder: string; result: string; seconds: number }
+export function writeLog(file: string, entry: LogEntry): void {
+  try { appendFileSync(file, JSON.stringify(entry) + '\n', { mode: 0o600 }); } catch { /* the log never stops a run */ }
+}
+export function readLog(file: string): LogEntry[] {
+  try { return readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap(line => { try { return [JSON.parse(line) as LogEntry]; } catch { return []; } }); }
+  catch { return []; }
+}
+const defaultLog = () => path.join(locations().data, 'log.jsonl');
+
+export async function runBot(agent: string, repo: string, command: string[], ask: StoreClient, spawnChild = spawn, cwd = process.cwd(), logFile = defaultLog(), engine = process.env.BOTBADGE_ENGINE): Promise<number> {
   if (!command.length) throw new Error('Expected a command after --');
-  assertNoRepoCredentials(cwd);
-  const token = await ask<Token>({ type: 'token', agent, repo });
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'botbadge-'));
+  const started = Date.now();
+  const log = (result: string) => writeLog(logFile, { time: new Date(started).toISOString(), role: agent, repo, command: command.join(' ').slice(0, 200), folder: cwd, result, seconds: Math.round((Date.now() - started) / 1000) });
+  let token: Token;
   try {
-    const env = botEnvironment(agent, repo, token, dir);
+    assertNoRepoCredentials(cwd);
+    token = await ask<Token>({ type: 'token', agent, repo });
+  } catch (error) { log(`refused: ${(error as Error).message}`); throw error; }
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'botbadge-'));
+  let result = 'did not start';
+  try {
+    const env = botEnvironment(agent, repo, token, dir, process.env, engine);
     const child = spawnChild(command[0], command.slice(1), { env, stdio: 'inherit', cwd });
     const refresh = setInterval(() => { void ask<Token>({ type: 'token', agent, repo }).catch(() => { console.error('Bot token refresh failed'); child.kill(); }); }, 50 * 60_000);
     const forward = (signal: NodeJS.Signals) => child.kill(signal);
@@ -87,12 +140,15 @@ export async function runBot(agent: string, repo: string, command: string[], ask
     const onTerm = () => forward('SIGTERM');
     process.on('SIGINT', onInt); process.on('SIGTERM', onTerm);
     try {
-      return await new Promise<number>((resolve, reject) => {
+      const code = await new Promise<number>((resolve, reject) => {
         child.once('error', reject);
-        child.once('exit', (code, signal) => resolve(code ?? (signal ? 128 + (os.constants.signals[signal] ?? 1) : 1)));
+        child.once('exit', (exitCode, signal) => resolve(exitCode ?? (signal ? 128 + (os.constants.signals[signal] ?? 1) : 1)));
       });
-    } finally { clearInterval(refresh); process.off('SIGINT', onInt); process.off('SIGTERM', onTerm); }
-  } finally { rmSync(dir, { recursive: true, force: true }); }
+      result = code === 0 ? 'ok' : `exit ${code}`;
+      return code;
+    } catch (error) { result = `failed: ${(error as Error).message}`; throw error; }
+    finally { clearInterval(refresh); process.off('SIGINT', onInt); process.off('SIGTERM', onTerm); }
+  } finally { rmSync(dir, { recursive: true, force: true }); log(result); }
 }
 export async function credential(action: string, input: string, env: NodeJS.ProcessEnv, ask: StoreClient): Promise<string> {
   if (action === 'store' || action === 'erase') return '';

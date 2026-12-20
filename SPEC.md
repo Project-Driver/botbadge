@@ -18,6 +18,15 @@ The product is two commands:
 2. `botbadge run <role> -- <command>`: runs any command as that bot.
 Plus `botbadge list` and `botbadge remove <role>`. (`botbadge credential` is internal: git calls it.)
 
+Small free extras (Omar okayed Dec 20 2026):
+- Who-ran-it line: every bot commit gets `Ran-on: <machine>` and, when known (`--engine` or BOTBADGE_ENGINE),
+  `Engine: <AI tool>`, added by a prepare-commit-msg hook (runs even with --no-verify). BotBadge's hooks first run the
+  repo's own hooks, so those keep working.
+- Pause switch: `botbadge pause <role|all>` / `unpause`. A paused bot gets no new access; tokens it already has end
+  within the hour; it prints how to Suspend the app on GitHub for an instant stop.
+- Activity log: `botbadge log [--role R] [--last N]`. One line per run or refusal in ~/.botbadge/log.jsonl (0600),
+  local only.
+
 ## Bot names (Omar, Dec 20 2026, must-haves)
 "Name the bots something that is a plainspoken description of a bot so we know what is what when we're
 troubleshooting later." / "wouldnt this be focused on what each one does?" / "i dont think it needs to say pd or bot
@@ -36,7 +45,7 @@ an engineering firm."
 - `--name "Display Name"` (with one role) overrides and is checked by the same rules. The slug GitHub derives is
   lowercase with hyphens (`relay-software-engineer`); git shows `relay-software-engineer[bot]`.
 - Role access is fixed in code; callers cannot ask for more. Each app is created asking for exactly its role's access.
-- Which engine and machine did the work is not in the name (it changes); planned: a commit trailer line.
+- Which engine and machine did the work is not in the name (it changes); it goes on the who-ran-it line instead.
 
 ## Free for everyone (Omar, Dec 20 2026, must-have)
 "i want this to be usable by everyone...so i dont want it to be where they can only do it with github actions becasue
@@ -104,5 +113,4 @@ Monorepo, pnpm workspaces. Node 20+, TypeScript, Node built-ins only at runtime,
   separation needs BotBadge's keys under their own OS user (planned before public).
 - Long runs: git gets fresh tokens through the credential helper, but GH_TOKEN/GITHUB_TOKEN in a child's environment
   expire after about an hour (a running process's environment cannot be changed).
-- Engine/machine commit trailer line: planned, not built.
 - Windows and macOS secure-storage code is written but only tested on Linux so far.

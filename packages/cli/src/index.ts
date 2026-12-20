@@ -9,7 +9,7 @@ import { appName, normalize, role, ROLES } from './naming.js';
 import { runManifestFlow } from './manifest.js';
 import { locations } from './paths.js';
 import type { AgentInfo } from './store.js';
-import { credential, resolveRepo, runBot } from './run.js';
+import { credential, readLog, resolveRepo, runBot } from './run.js';
 
 function options(args: string[], allowed: string[]) {
   const result: Record<string, string> = {};
@@ -21,7 +21,7 @@ function options(args: string[], allowed: string[]) {
 }
 function printAgent(agent: AgentInfo) {
   const access = Object.entries(agent.permissions ?? {}).map(([k, v]) => `${k}:${v}`).join(',');
-  console.log(`${agent.name} | role=${agent.agent} | machine=${agent.machine} | app id=${agent.appId} | access=${access} | installs=${agent.installs.join(',') || 'none'}`);
+  console.log(`${agent.name}${agent.paused ? ' (PAUSED)' : ''} | role=${agent.agent} | machine=${agent.machine} | app id=${agent.appId} | access=${access} | installs=${agent.installs.join(',') || 'none'}`);
 }
 function config(): { owner?: string; product?: string } {
   try { return JSON.parse(readFileSync(path.join(locations().data, 'config.json'), 'utf8')); } catch { return {}; }
@@ -38,7 +38,9 @@ function productName() {
 }
 const USAGE = [
   'Usage: botbadge setup [--product P] [--org ORG] [--roles r1,r2] [--name "Display Name"] [--machine M]',
-  '       botbadge run <role> [--repo owner/name] -- <cmd...>',
+  '       botbadge run <role> [--repo owner/name] [--engine NAME] -- <cmd...>',
+  '       botbadge pause <role|all> | unpause <role|all>',
+  '       botbadge log [--role R] [--last N]',
   '       botbadge list | remove <role>',
   'Roles (setup makes all three unless --roles says otherwise):',
   ...Object.entries(ROLES).map(([key, r]) => `  ${key.padEnd(18)} "<Product> ${r.title}": ${r.does}`),
@@ -75,8 +77,29 @@ export async function main(args: string[], ask: StoreClient = localStore, manife
   if (command === 'run') {
     const boundary = rest.indexOf('--');
     if (boundary < 1 || rest[0].startsWith('--')) throw new Error('Usage: botbadge run <role> [--repo owner/name] -- <cmd...>');
-    const opts = options(rest.slice(1, boundary), ['--repo']);
-    return runBot(rest[0], resolveRepo(opts['--repo']), rest.slice(boundary + 1), ask);
+    const opts = options(rest.slice(1, boundary), ['--repo', '--engine']);
+    return runBot(rest[0], resolveRepo(opts['--repo']), rest.slice(boundary + 1), ask, undefined, undefined, undefined, opts['--engine'] ?? process.env.BOTBADGE_ENGINE);
+  }
+  if (command === 'pause' || command === 'unpause') {
+    if (rest.length !== 1) throw new Error(`Usage: botbadge ${command} <role|all>`);
+    const saved = (await ask<{ agent: string; name: string }[]>({ type: 'roles' }));
+    const targets = rest[0] === 'all' ? saved : saved.filter(r => r.agent === rest[0]);
+    if (!targets.length) throw new Error(rest[0] === 'all' ? 'No bots are set up' : `Unknown role '${rest[0]}'`);
+    for (const t of targets) {
+      await ask({ type: 'pause', agent: t.agent, paused: command === 'pause' });
+      console.log(`${t.name}: ${command === 'pause' ? 'paused. It gets no new access until you run botbadge unpause ' + t.agent : 'working again'}`);
+    }
+    if (command === 'pause') console.log('Access it already has ends within the hour. To stop it on GitHub right away too, open the bot under Settings > GitHub Apps (Installed GitHub Apps) for the account or organization and click Suspend.');
+    return 0;
+  }
+  if (command === 'log') {
+    const opts = options(rest, ['--role', '--last']);
+    const last = Number(opts['--last'] ?? 20);
+    if (!Number.isInteger(last) || last < 1) throw new Error('--last needs a whole number');
+    const entries = readLog(path.join(locations().data, 'log.jsonl')).filter(e => !opts['--role'] || e.role === opts['--role']).slice(-last);
+    if (!entries.length) console.log('No bot activity logged yet.');
+    for (const e of entries) console.log(`${new Date(e.time).toLocaleString()} | ${e.role} | ${e.repo} | ${e.result} | ${e.seconds}s | ${e.command} | ${e.folder}`);
+    return 0;
   }
   if (command === 'list') { (await ask<AgentInfo[]>({ type: 'list' })).forEach(printAgent); return 0; }
   if (command === 'remove') {
