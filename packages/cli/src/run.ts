@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,9 +26,10 @@ const helper = `!${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new 
 const HOOKS = ['applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit', 'prepare-commit-msg',
   'commit-msg', 'post-commit', 'pre-rebase', 'post-checkout', 'post-merge', 'pre-push', 'post-rewrite', 'pre-auto-gc',
   'reference-transaction', 'post-index-change', 'sendemail-validate'];
-const FIND_REPO_HOOKS = `orig=$(git config --local --get core.hooksPath 2>/dev/null)
-if [ -z "$orig" ]; then orig="$(git rev-parse --git-common-dir)/hooks"; fi
-case "$orig" in /*|[A-Za-z]:*) ;; *) orig="$(git rev-parse --show-toplevel)/$orig" ;; esac
+// Ask git where the repo's own hooks live, with BotBadge's override switched off (no command-scope or global
+// settings): git then applies the repo's core.hooksPath (local, worktree, includes, ~) or its default hooks folder,
+// relative to the folder hooks run in.
+const FIND_REPO_HOOKS = `orig=$(GIT_CONFIG_COUNT=0 GIT_CONFIG_GLOBAL=/dev/null git rev-parse --git-path hooks 2>/dev/null) || orig=""
 `;
 /**
  * The "who ran it" line: prepare-commit-msg (which still runs with --no-verify) adds
@@ -39,13 +40,11 @@ function writeHooks(dir: string): string {
   mkdirSync(hooks, { mode: 0o700 });
   for (const name of HOOKS) {
     const body = name === 'prepare-commit-msg'
-      ? `${FIND_REPO_HOOKS}if [ -x "$orig/${name}" ]; then "$orig/${name}" "$@" || exit $?; fi
-set -- "$1"
-[ -n "$BOTBADGE_RAN_ON" ] && git interpret-trailers --in-place --if-exists replace --trailer "Ran-on: $BOTBADGE_RAN_ON" "$1"
-[ -n "$BOTBADGE_ENGINE" ] && git interpret-trailers --in-place --if-exists replace --trailer "Engine: $BOTBADGE_ENGINE" "$1"
+      ? `${FIND_REPO_HOOKS}if [ -n "$orig" ] && [ -x "$orig/${name}" ]; then "$orig/${name}" "$@" || exit $?; fi
+git interpret-trailers --in-place --if-exists replace --if-missing add --trailer "Ran-on: \${BOTBADGE_RAN_ON:-unknown}" --trailer "Engine: \${BOTBADGE_ENGINE:-not given}" "$1" || exit $?
 exit 0
 `
-      : `${FIND_REPO_HOOKS}if [ -x "$orig/${name}" ]; then exec "$orig/${name}" "$@"; fi
+      : `${FIND_REPO_HOOKS}if [ -n "$orig" ] && [ -x "$orig/${name}" ]; then exec "$orig/${name}" "$@"; fi
 exit 0
 `;
     writeFileSync(path.join(hooks, name), `#!/bin/sh\n# BotBadge: run the repo's own ${name} hook${name === 'prepare-commit-msg' ? ', then add the who-ran-it line' : ''}.\n${body}`, { mode: 0o755 });
@@ -112,7 +111,11 @@ export function assertNoRepoCredentials(cwd = process.cwd()): void {
 /** The activity log: one JSON line per run in ~/.botbadge/log.jsonl (0600). Local only, never sent anywhere. */
 export interface LogEntry { time: string; role: string; repo: string; command: string; folder: string; result: string; seconds: number }
 export function writeLog(file: string, entry: LogEntry): void {
-  try { appendFileSync(file, JSON.stringify(entry) + '\n', { mode: 0o600 }); } catch { /* the log never stops a run */ }
+  try {
+    mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    appendFileSync(file, JSON.stringify(entry) + '\n', { mode: 0o600 });
+    chmodSync(file, 0o600);
+  } catch { /* the log never stops a run */ }
 }
 export function readLog(file: string): LogEntry[] {
   try { return readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap(line => { try { return [JSON.parse(line) as LogEntry]; } catch { return []; } }); }

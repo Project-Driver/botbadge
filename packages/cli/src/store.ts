@@ -128,7 +128,15 @@ export class Store {
       default: throw new Error('Unknown request');
     }
   }
+  /** Check the saved state again after getting a token, so a pause or removal made meanwhile still wins. */
   private async token(agent: string, repo: string): Promise<Token> {
+    const token = await this.tokenFor(agent, repo);
+    const latest = this.load().find(r => r.agent === agent);
+    if (!latest) throw new Error('Unknown agent');
+    if (latest.paused) throw new Error(`${latest.name} is paused. Run botbadge unpause ${agent} to let it work again.`);
+    return token;
+  }
+  private async tokenFor(agent: string, repo: string): Promise<Token> {
     const record = this.records.find(r => r.agent === agent);
     if (!record) throw new Error('Unknown agent');
     if (record.paused) throw new Error(`${record.name} is paused. Run botbadge unpause ${agent} to let it work again.`);
@@ -138,7 +146,7 @@ export class Store {
     if (previous) {
       const token = await previous;
       if (token.expiresAt - this.now() > 600_000) return token;
-      if (this.cache.get(key) !== previous) return this.token(agent, repo);
+      if (this.cache.get(key) !== previous) return this.tokenFor(agent, repo);
     }
     const pending = this.mint(record, repo);
     this.cache.set(key, pending);

@@ -335,6 +335,24 @@ touch '${marker}'
     }
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
+test('repo hooks in a custom folder (core.hooksPath, e.g. .husky) still run, and a failing repo hook still blocks', () => {
+  const dir = temp();
+  try {
+    const repo = path.join(dir, 'repo'); mkdirSync(repo);
+    const git = (args: string[], env?: NodeJS.ProcessEnv) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env });
+    assert.equal(git(['init', '--quiet']).status, 0);
+    mkdirSync(path.join(repo, '.husky'));
+    const marker = path.join(dir, 'husky-ran');
+    writeFileSync(path.join(repo, '.husky', 'pre-commit'), `#!/bin/sh\ntouch '${marker}'\n[ -f '${path.join(dir, 'block')}' ] && exit 1\nexit 0\n`, { mode: 0o755 });
+    assert.equal(git(['config', 'core.hooksPath', '.husky']).status, 0);
+    const env = botEnvironment('software-engineer', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env-')), process.env, 'Claude');
+    assert.equal(git(['commit', '--allow-empty', '-q', '-m', 'one'], env).status, 0);
+    assert.ok(existsSync(marker));
+    writeFileSync(path.join(dir, 'block'), '');
+    assert.notEqual(git(['commit', '--allow-empty', '-q', '-m', 'two'], env).status, 0);
+    assert.match(git(['log', '-1', '--format=%B']).stdout, /Engine: Claude/);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
 test('pause switch: a paused bot gets no access until unpaused; pause all works', async () => {
   const dir = temp();
   try {
