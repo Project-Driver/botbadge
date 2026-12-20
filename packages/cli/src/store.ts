@@ -47,7 +47,8 @@ export class Store {
   private records: Stored[];
   private cache = new Map<string, Promise<Token>>();
   private file: string;
-  constructor(data: string, private key: Buffer, private api: GitHubClient = github, private now = Date.now) {
+  // savedKey: reads the key as stored right now (never makes one); checked under the lock before saving a bot.
+  constructor(data: string, private key: Buffer, private api: GitHubClient = github, private now = Date.now, private savedKey?: () => Buffer | undefined) {
     this.file = path.join(data, 'agents.json');
     this.records = this.load();
   }
@@ -98,6 +99,10 @@ export class Store {
         const record = { agent, machine, name, appId: manifest.appId, slug: manifest.slug, clientId: manifest.clientId, permissions, installs: [], encrypted: this.encrypt(manifest.pem) };
         await this.change(records => {
           if (records.some(r => r.agent === agent)) throw new Error('Agent already exists');
+          if (this.savedKey) {
+            const current = this.savedKey();
+            if (!current || !current.equals(this.key)) throw new Error("BotBadge's key changed while this setup was running (another setup?). Run botbadge setup again.");
+          }
           return [...records, record];
         });
         return publicInfo(record);
@@ -157,5 +162,9 @@ export function openStore(): Store {
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
     return encryptionKey(data, keychain, console.error, saved);
   });
-  return new Store(data, key);
+  const savedKey = () => {
+    try { const k = readFileSync(path.join(data, 'key')); return k.length === 32 ? k : undefined; }
+    catch { return keychain.load(); }
+  };
+  return new Store(data, key, github, Date.now, savedKey);
 }
