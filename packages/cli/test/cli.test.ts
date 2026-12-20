@@ -298,6 +298,18 @@ test('the lock: one holder at a time, a crashed holder is reported and never aut
     assert.throws(() => withLock(dir, () => assert.fail('must not run'), 200), /busy/);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
+test('a bot is never saved under a key that changed meanwhile', async () => {
+  const dir = temp();
+  try {
+    let stored: Buffer | undefined = Buffer.alloc(32, 1);
+    const store = new Store(dir, Buffer.alloc(32, 1), mockApi(Date.now, []), Date.now, () => stored);
+    stored = Buffer.alloc(32, 2);
+    await assert.rejects(store.handle(registration), /key changed/);
+    stored = Buffer.alloc(32, 1);
+    await store.handle(registration);
+    assert.deepEqual(await store.handle({ type: 'roles' }), [{ agent: 'software-engineer', name: 'Relay Software Engineer' }]);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
 test('Linux and Windows data folders', () => {
   assert.deepEqual(locations('linux', '/home/omar'), {data:'/home/omar/.botbadge'});
   assert.deepEqual(locations('win32', 'C:\\Users\\Omar'), {data:'C:\\Users\\Omar\\.botbadge'});
