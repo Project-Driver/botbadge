@@ -53,12 +53,12 @@ export async function main(args: string[], ask: SignerClient = askSigner, manife
     return 0;
   }
   if (command === 'remove') {
-    if (rest.length !== 1) throw new Error('Expected one agent name');
+    if (rest.length !== 1) throw new Error('Expected one role');
     await ask({ type: 'remove', agent: rest[0] }); return 0;
   }
   if (command === 'run') {
     const boundary = rest.indexOf('--');
-    if (boundary < 1 || rest[0].startsWith('--')) throw new Error('Usage: botplate run <agent> [--repo owner/name] -- <cmd...>');
+    if (boundary < 1 || rest[0].startsWith('--')) throw new Error('Usage: botplate run <role> [--repo owner/name] -- <cmd...>');
     const opts = options(rest.slice(1, boundary), ['--repo']);
     return runBot(rest[0], resolveRepo(opts['--repo']), rest.slice(boundary + 1), ask);
   }
@@ -73,7 +73,7 @@ export async function main(args: string[], ask: SignerClient = askSigner, manife
     if (command === 'list') return 0;
     const opts = options(rest, ['--repo']);
     const repo = resolveRepo(opts['--repo']);
-    if (!agents.length) { console.log('FAIL no registered agents'); return 1; }
+    if (!agents.length) { console.log('FAIL no registered roles'); return 1; }
     let failed = false;
     for (const agent of agents) {
       const dir = mkdtempSync(path.join(os.tmpdir(), 'botplate-doctor-'));

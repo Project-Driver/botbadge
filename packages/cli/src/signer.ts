@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync, lstatSyn
 import net from 'node:net';
 import path from 'node:path';
 import { appJwt, github, type GitHubClient, type Permissions } from './github.js';
-import { role as roleFor } from './naming.js';
+import { checkName, role as roleFor, slugFor } from './naming.js';
 import { osKeychain, signerKey } from './keychain.js';
 import { locations } from './paths.js';
 import type { ManifestResult } from './manifest.js';
@@ -59,6 +59,9 @@ export class Signer {
         const { agent, machine, name, manifest } = request;
         if (this.records.some(r => r.agent === agent)) throw new Error('Agent already exists');
         if (!agent || !machine || !name || !manifest?.pem || !Number.isSafeInteger(manifest.appId) || !/^[a-z0-9-]+$/.test(manifest.slug)) throw new Error('Invalid agent registration');
+        // The naming rules hold here too, not only in the CLI, and the slug must be the one GitHub derives from the name.
+        checkName(name);
+        if (manifest.slug !== slugFor(name)) throw new Error('App slug does not match its name');
         // Permissions are fixed by the role here, in the signer; a caller cannot ask for more.
         const permissions = { ...roleFor(agent).permissions };
         const record = { agent, machine, name, appId: manifest.appId, slug: manifest.slug, clientId: manifest.clientId, permissions, installs: [], encrypted: this.encrypt(manifest.pem) };

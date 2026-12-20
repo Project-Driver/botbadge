@@ -42,10 +42,13 @@ test('role names: professional, capitalized, no owner prefix, no "bot"', () => {
 test('unknown role, bad override, "bot" in name and 34-character limit refuse with the reason', () => {
   assert.throws(() => appName('Relay', 'fixer'), /Unknown role 'fixer'.*software-engineer/);
   assert.throws(() => appName('Relay', 'toString'), /Unknown role/);
-  assert.equal(appName('Relay', 'code-reviewer', 'Relay   Code Review'), 'Relay Code Review');
-  assert.throws(() => appName('Relay', 'code-reviewer', 'relay reviewer'), /capital letter/);
-  assert.throws(() => appName('Relay', 'code-reviewer', 'Relay Review-Bot'), /capital letter/);
-  assert.throws(() => appName('Relay', 'code-reviewer', 'Relay Review Bot'), /must not contain "bot"/);
+  assert.equal(appName('Relay', 'code-reviewer', 'Relay Code Review'), 'Relay Code Review');
+  assert.equal(appName('Relay', 'code-reviewer', 'Relay Reviewer 2'), 'Relay Reviewer 2');
+  for (const bad of ['relay reviewer', 'Relay code reviewer', '1 Reviewer', 'Relay   Code Review', ' Relay Review', 'Relay\tReview', 'Relay Review-Bot']) {
+    assert.throws(() => appName('Relay', 'code-reviewer', bad), /capitalize each word/, bad);
+  }
+  for (const bad of ['Relay Review Bot', 'Relay BOT', 'Relay Bots']) assert.throws(() => appName('Relay', 'code-reviewer', bad), /must not contain "bot"/, bad);
+  assert.equal(appName('Relay', 'code-reviewer', 'A' + 'a'.repeat(33)).length, 34);
   assert.throws(() => appName('Relay', 'code-reviewer', 'A' + 'a'.repeat(34)), /35 characters; GitHub allows 34/);
   assert.equal(appName('Abcdefghijklmnop', 'release-engineer').length, 33);
   assert.throws(() => appName('Abcdefghijklmnopqr', 'release-engineer'), /--product or --name/);
@@ -69,13 +72,48 @@ test('new passes the role name and role access to the stub and stores result', a
     await assert.rejects(main(['new', 'fixer', '--product', 'Relay', '--org', 'pd'], client(signer), async () => assert.fail('no app for an unknown role')), /Unknown role/);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
-test('code reviewer token asks GitHub for read-only contents', async () => {
+test('every role: app created asking for its access, token minted with exactly that access', async () => {
+  for (const [key, r] of Object.entries(ROLES)) {
+    const dir = temp(); const calls: unknown[][] = [];
+    try {
+      const signer = new Signer(dir, Buffer.alloc(32), mockApi(Date.now, calls));
+      const name = appName('Relay', key);
+      let asked: object | undefined;
+      assert.equal(await main(['new', key, '--product', 'Relay', '--org', 'pd', '--machine', 'mammoth'], client(signer), async input => {
+        asked = input.permissions; return { ...registration.manifest, slug: slugFor(name) };
+      }), 0);
+      assert.deepEqual(asked, r.permissions);
+      await signer.handle({ type: 'token', agent: key, repo: 'pd/relay' });
+      assert.deepEqual(calls.find(c => c[0] === 'token'), ['token', 12, 34, r.permissions]);
+    } finally { rmSync(dir, {recursive: true, force: true}); }
+  }
+});
+test('signer re-checks names and slugs, and ignores extra permission fields from callers', async () => {
   const dir = temp(); const calls: unknown[][] = [];
   try {
     const signer = new Signer(dir, Buffer.alloc(32), mockApi(Date.now, calls));
-    await signer.handle({ ...registration, agent: 'code-reviewer', name: 'Relay Code Reviewer', manifest: { ...registration.manifest, slug: 'relay-code-reviewer' } });
-    await signer.handle({ type: 'token', agent: 'code-reviewer', repo: 'pd/relay' });
+    for (const [name, slug] of [['pd-codex-mammoth-bot', 'pd-codex-mammoth-bot'], ['Relay Review Bot', 'relay-review-bot'], ['Relay Code Reviewer', 'relay-software-engineer']]) {
+      await assert.rejects(signer.handle({ ...registration, agent: 'code-reviewer', name, manifest: { ...registration.manifest, slug } }), /capitalize|bot|slug/);
+    }
+    await signer.handle({ ...registration, agent: 'code-reviewer', name: 'Relay Code Reviewer', manifest: { ...registration.manifest, slug: 'relay-code-reviewer' }, permissions: { contents: 'write', administration: 'write' } } as never);
+    await signer.handle({ type: 'token', agent: 'code-reviewer', repo: 'pd/relay', permissions: { contents: 'write' } } as never);
     assert.deepEqual(calls.find(c => c[0] === 'token'), ['token', 12, 34, { contents: 'read', pull_requests: 'write' }]);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+});
+test('refuses to run in a repo whose own config could carry a human credential', async () => {
+  const dir = temp();
+  try {
+    const git = (args: string[]) => assert.equal(spawnSync('git', args, { cwd: dir, encoding: 'utf8' }).status, 0);
+    git(['init', '--quiet']);
+    const ask: SignerClient = async <T>() => fixtureToken as T;
+    const never = (() => { assert.fail('child spawned'); }) as never;
+    git(['config', 'http.https://github.com/.extraHeader', 'AUTHORIZATION: basic human']);
+    await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], ask, never, dir), /extraHeader/);
+    git(['config', '--unset', 'http.https://github.com/.extraHeader']);
+    git(['remote', 'add', 'origin', 'https://human:ghp_secret@github.com/pd/relay.git']);
+    await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], ask, never, dir), /embedded/);
+    git(['remote', 'set-url', 'origin', 'git@github.com:pd/relay.git']);
+    assert.equal(await runBot('software-engineer', 'pd/relay', [process.execPath, '-e', 'process.exit(5)'], ask, undefined, dir), 5);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 test('scope, cache and refresh at 50 minutes with fake clock', async () => {

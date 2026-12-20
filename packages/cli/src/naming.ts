@@ -46,8 +46,9 @@ export function product(value: string): string {
 
 /** Check a display name against the naming rules and return it unchanged. */
 export function checkName(name: string): string {
-  if (!/^[A-Z0-9][A-Za-z0-9]*( [A-Za-z0-9]+)*$/.test(name)) {
-    throw new Error(`Name '${name}' must start with a capital letter and use letters, digits and single spaces`);
+  // Each word starts with a capital letter (or is a number after the first word): "Relay Code Reviewer".
+  if (!/^[A-Z][A-Za-z0-9]*( ([A-Z][A-Za-z0-9]*|[0-9]+))*$/.test(name)) {
+    throw new Error(`Name '${name}' must capitalize each word and use letters, digits and single spaces`);
   }
   if (/\bbots?\b/i.test(name)) throw new Error(`Name '${name}' must not contain "bot": GitHub already labels it as a bot`);
   if (name.length > MAX_NAME) throw new Error(`Name '${name}' is ${name.length} characters; GitHub allows ${MAX_NAME}. Use a shorter --product or --name.`);
@@ -57,7 +58,7 @@ export function checkName(name: string): string {
 /** Default display name for a role ("Relay Software Engineer"), or a checked override. */
 export function appName(productName: string, roleKey: string, override?: string): string {
   role(roleKey);
-  if (override !== undefined) return checkName(override.trim().replace(/\s+/g, ' '));
+  if (override !== undefined) return checkName(override);
   return checkName(`${product(productName)} ${role(roleKey).title}`);
 }
 

@@ -88,5 +88,15 @@ such as typescript and a test runner are fine), MIT.
 - Signer never returns the PEM (every request type checked; PEM string never in any response or log).
 - Socket permissions (0600 socket, 0700 dir); Windows pipe name and paths.
 - Windows + Linux path handling.
-- Bot naming: default `pd-codex-mammoth-bot`, normalization, 34-char refusal, `--name` must end in `-bot`, git
-  identity `<slug>[bot]` and noreply email from the bot user id (not app id).
+- Bot naming: role names ("Relay Software Engineer", "Relay Code Reviewer", "Relay Release Engineer"), each word
+  capitalized, never "bot", exact 34-char boundary, overrides checked as typed, the signer re-checks names and that
+  the slug matches; git identity `<slug>[bot]` and noreply email from the bot user id (not app id).
+- Per-role access for all three roles, in the manifest input and in the token request; the reviewer cannot push.
+- Refuse to run in a repo whose own config has http.<url>.extraHeader or a remote URL with an embedded credential.
+
+## Known limits (v1 private trial)
+- Same-user signer: any process running as the same OS user can ask the signer for any role's token, and can read
+  the key file/keychain entry. Real separation needs the signer under its own OS user (planned before public).
+- Long runs: git refreshes through the credential helper, but GH_TOKEN/GITHUB_TOKEN in a child's environment
+  expire after about an hour (a running process's environment cannot be changed).
+- Engine/machine commit trailer line: planned, not built.
