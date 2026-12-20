@@ -54,6 +54,5 @@ export function encryptionKey(data: string, keychain: Keychain, warn = console.e
     writeFileSync(file, key, { mode: 0o600, flag: 'wx' }); // 'wx': a second setup racing this one fails instead of overwriting
     warn('Warning: OS keychain unavailable; BotBadge uses a 0600 key file');
   }
-  // Re-read what was actually saved, so two first-time setups racing each other end up on the same key.
-  return keychain.load() ?? readFileSync(file);
+  return key; // callers hold the BotBadge lock, so no other process can be making a key at the same time
 }

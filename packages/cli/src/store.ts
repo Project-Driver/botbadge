@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { appJwt, github, type GitHubClient, type Permissions } from './github.js';
 import { checkName, role as roleFor, slugFor } from './naming.js';
@@ -19,6 +19,29 @@ export function validateRepo(repo: string): string {
 function publicInfo({ agent, machine, name, appId, slug, clientId, permissions, installs }: Stored): AgentInfo {
   return { agent, machine, name, appId, slug, clientId, permissions, installs };
 }
+/**
+ * One lock for every change to ~/.botbadge (saved bots and the first-time key). Only its owner ever removes it; a
+ * lock left by a crashed process is reported, never deleted automatically, so two processes can't both "clean it up".
+ */
+export function withLock<T>(dir: string, fn: () => T, waitMs = 10_000): T {
+  const lock = path.join(dir, 'botbadge.lock');
+  const mine = `${process.pid} ${randomBytes(8).toString('hex')}`;
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  for (const start = Date.now(); ;) {
+    try { writeFileSync(lock, mine, { flag: 'wx', mode: 0o600 }); break; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      const holder = Number(String((() => { try { return readFileSync(lock, 'utf8'); } catch { return ''; } })()).split(' ')[0]);
+      let alive = true;
+      if (holder > 0) { try { process.kill(holder, 0); } catch (e) { alive = (e as NodeJS.ErrnoException).code === 'EPERM'; } }
+      if (!alive) throw new Error(`A BotBadge process stopped while saving (${lock} is left over). If nothing else is running BotBadge, delete that file and try again.`);
+      if (Date.now() - start > waitMs) throw new Error('BotBadge is busy saving; try again in a moment');
+      Atomics.wait(sleeper, 0, 0, 50);
+    }
+  }
+  try { return fn(); }
+  finally { try { if (readFileSync(lock, 'utf8') === mine) unlinkSync(lock); } catch { /* already gone */ } }
+}
 /** The badge store: each bot's GitHub App key, encrypted at rest, used in-process to mint short-lived tokens. */
 export class Store {
   private records: Stored[];
@@ -35,23 +58,13 @@ export class Store {
   }
   /** Change the stored records under a lock, starting from what is on disk now (never from an old copy). */
   private async change(update: (records: Stored[]) => Stored[]): Promise<void> {
-    const lock = `${this.file}.lock`;
-    for (let attempt = 0; ; attempt++) {
-      try { writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 }); break; }
-      catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-        try { if (Date.now() - statSync(lock).mtimeMs > 30_000) { unlinkSync(lock); continue; } } catch { continue; }
-        if (attempt > 100) throw new Error('BotBadge store is busy; try again');
-        await new Promise(resolve => setTimeout(resolve, 50));
-      }
-    }
-    try {
+    withLock(path.dirname(this.file), () => {
       const records = update(this.load());
       const temp = `${this.file}.${randomBytes(8).toString('hex')}`;
       writeFileSync(temp, JSON.stringify(records), { mode: 0o600, flag: 'wx' });
       renameSync(temp, this.file);
       this.records = records;
-    } finally { try { unlinkSync(lock); } catch { /* already gone */ } }
+    });
   }
   private encrypt(pem: string) {
     const iv = randomBytes(12);
@@ -68,7 +81,7 @@ export class Store {
   async handle(request: Request): Promise<unknown> {
     this.records = this.load(); // a removed role stops working at once, even inside a long run
     switch (request.type) {
-      case 'roles': return this.records.map(r => r.agent);
+      case 'roles': return this.records.map(r => ({ agent: r.agent, name: r.name }));
       case 'list': return Promise.all(this.records.map(async record => {
         const installs = await this.api.installations(appJwt(record.appId, this.decrypt(record), this.now()));
         return { ...publicInfo(record), installs };
@@ -136,7 +149,13 @@ export function openStore(): Store {
   const { data } = locations();
   mkdirSync(data, { recursive: true, mode: 0o700 });
   chmodSync(data, 0o700);
-  // If bots are already saved, never make a new key: a passing secure-storage hiccup must not lock them out.
-  const saved = existsSync(path.join(data, 'agents.json'));
-  return new Store(data, encryptionKey(data, osKeychain(process.platform, data), console.error, saved));
+  const keychain = osKeychain(process.platform, data);
+  const key = withLock(data, () => {
+    // If bots are already saved, never make a new key: a passing secure-storage hiccup must not lock them out.
+    let saved = false;
+    try { saved = (JSON.parse(readFileSync(path.join(data, 'agents.json'), 'utf8')) as unknown[]).length > 0; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+    return encryptionKey(data, keychain, console.error, saved);
+  });
+  return new Store(data, key);
 }
