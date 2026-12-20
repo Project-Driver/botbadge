@@ -5,7 +5,7 @@ import { readFileSync, mkdtempSync, rmSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { askSigner, type SignerClient } from './client.js';
-import { appName, normalize } from './naming.js';
+import { appName, normalize, role, ROLES } from './naming.js';
 import { runManifestFlow } from './manifest.js';
 import { locations } from './paths.js';
 import { startSigner, type AgentInfo, type Token } from './signer.js';
@@ -20,24 +20,35 @@ function options(args: string[], allowed: string[]) {
   return result;
 }
 function printAgent(agent: AgentInfo) {
-  console.log(`${agent.name} | agent=${agent.agent} | machine=${agent.machine} | app id=${agent.appId} | installs=${agent.installs.join(',') || 'none'}`);
+  const access = Object.entries(agent.permissions ?? {}).map(([k, v]) => `${k}:${v}`).join(',');
+  console.log(`${agent.name} | role=${agent.agent} | machine=${agent.machine} | app id=${agent.appId} | access=${access} | installs=${agent.installs.join(',') || 'none'}`);
+}
+function config(): { owner?: string; product?: string } {
+  try { return JSON.parse(readFileSync(path.join(locations().data, 'config.json'), 'utf8')); } catch { return {}; }
 }
 function owner() {
-  if (process.env.BOTPLATE_OWNER) return process.env.BOTPLATE_OWNER;
-  try { return (JSON.parse(readFileSync(path.join(locations().data, 'config.json'), 'utf8')) as { owner: string }).owner; }
-  catch { throw new Error('Configure owner with BOTPLATE_OWNER or ~/.botplate/config.json, or use --org'); }
+  const value = process.env.BOTPLATE_OWNER ?? config().owner;
+  if (!value) throw new Error('Configure owner with BOTPLATE_OWNER or ~/.botplate/config.json, or use --org');
+  return value;
+}
+function productName() {
+  const value = process.env.BOTPLATE_PRODUCT ?? config().product;
+  if (!value) throw new Error('Name the product the bot works on with --product (e.g. --product Relay), BOTPLATE_PRODUCT or ~/.botplate/config.json');
+  return value;
 }
 export async function main(args: string[], ask: SignerClient = askSigner, manifestFlow = runManifestFlow): Promise<number> {
   const [command, ...rest] = args;
   if (command === 'signer') { await startSigner(); return 0; }
   if (command === 'new') {
     const [agent, ...flags] = rest;
-    if (!agent || agent.startsWith('--')) throw new Error('Expected an agent name');
-    const opts = options(flags, ['--machine', '--org', '--name']);
+    if (!agent || agent.startsWith('--')) throw new Error(`Expected a role: ${Object.keys(ROLES).join(', ')}`);
+    role(agent);
+    const opts = options(flags, ['--product', '--machine', '--org', '--name']);
     const machine = normalize(opts['--machine'] ?? os.hostname().split('.')[0]);
     const namespace = opts['--org'] ?? owner();
-    const name = appName(namespace, agent, machine, opts['--name']);
-    const manifest = await manifestFlow({ owner: namespace, org: opts['--org'], name });
+    const name = appName(opts['--name'] ? '' : (opts['--product'] ?? productName()), agent, opts['--name']);
+    const r = role(agent);
+    const manifest = await manifestFlow({ owner: namespace, org: opts['--org'], name, description: `${r.title}: ${r.does}`, permissions: { ...r.permissions } });
     printAgent(await ask<AgentInfo>({ type: 'add', agent, machine, name, manifest }));
     return 0;
   }
@@ -79,7 +90,14 @@ export async function main(args: string[], ask: SignerClient = askSigner, manife
     }
     return failed ? 1 : 0;
   }
-  console.log('Usage: botplate new|run|credential|doctor|list|remove|signer\nConfigure owner with BOTPLATE_OWNER or ~/.botplate/config.json.');
+  console.log([
+    'Usage: botplate new <role> [--product P] [--org ORG] [--name "Display Name"] [--machine M]',
+    '       botplate run <role> [--repo owner/name] -- <cmd...>',
+    '       botplate credential | doctor [--repo owner/name] | list | remove <role> | signer',
+    'Roles:',
+    ...Object.entries(ROLES).map(([key, r]) => `  ${key.padEnd(18)} "<Product> ${r.title}": ${r.does}`),
+    'Configure owner and product with BOTPLATE_OWNER / BOTPLATE_PRODUCT or ~/.botplate/config.json.',
+  ].join('\n'));
   return command === '--help' || command === undefined ? 0 : 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

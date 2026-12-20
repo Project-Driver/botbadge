@@ -4,20 +4,31 @@ Private trial (Omar okayed Dec 20 2026: "Build it, try it on Relay"). Nothing pu
 no Marketplace listing, no GitHub App created by code here (Omar clicks Create himself later). No git remote yet.
 
 ## What it is
-Give each AI agent (Codex, Claude, ...) on each machine its own GitHub App identity, so commits, pushes and PRs show
-which bot did them, and an agent can never fall back to the human's GitHub credentials.
+Give each job in an AI engineering setup (writing code, reviewing, releasing) its own GitHub App identity, so
+commits, pushes and PRs show which job did them, each job has only the access it needs, and an agent can never fall
+back to the human's GitHub credentials. Botplate does not route work; the caller's dispatcher decides who does what.
 
-## Bot names: plainspoken (Omar, Dec 20 2026, must-have)
+## Bot names (Omar, Dec 20 2026, must-haves)
 "Name the bots something that is a plainspoken description of a bot so we know what is what when we're
-troubleshooting later."
-- Default app name: `<owner>-<agent>-<machine>-bot`, e.g. `pd-codex-mammoth-bot`. Every name says whose it is, which
-  agent, which machine, and that it is a bot. No cute or brand names.
-- Lowercase, `a-z0-9-` only; normalize input (spaces/underscores -> `-`, collapse repeats, trim `-`).
-- GitHub App names are limited to 34 characters. If the default is longer, refuse with a clear message that shows
-  the would-be name and asks for a shorter `--machine` or an explicit `--name`. Never silently truncate.
-- `--name` overrides, but must still end in `-bot` (refuse otherwise, with the reason).
-- Commit identity shown in git: `<slug>[bot]`, so `git log` reads e.g. `pd-codex-mammoth-bot[bot]`.
-- `botplate list` and `botplate doctor` print the full name next to agent, machine, app id and installs.
+troubleshooting later." / "wouldnt this be focused on what each one does?" / "i dont think it needs to say pd or bot
+in the name ... dont names start with a capital letter?" / "make the description names more professional ... We are
+an engineering firm."
+- One bot per job (role), named by engineering role: display name `<Product> <Role title>`.
+  - `software-engineer` -> "Relay Software Engineer": writes code, pushes branches, opens PRs.
+    Access: contents write, pull_requests write.
+  - `code-reviewer` -> "Relay Code Reviewer": reviews PRs and comments; cannot push.
+    Access: contents read, pull_requests write.
+  - `release-engineer` -> "Relay Release Engineer": merges PRs after checks pass.
+    Access: contents write, pull_requests write, checks read, statuses read.
+  All three names were checked free on GitHub (no user, org or app) on Dec 20 2026.
+- Capitalized like a real name, letters/digits/single spaces. No owner prefix, never the word "bot" (GitHub adds
+  `[bot]` and a bot label itself). Max 34 characters (GitHub limit): refuse with the reason, never truncate.
+- `--name "Display Name"` overrides and is checked by the same rules. The slug GitHub derives is lowercase with
+  hyphens (`relay-software-engineer`); git shows `relay-software-engineer[bot]`.
+- Role access is fixed in code and sent by the signer; callers cannot ask for more. The manifest flow creates each
+  app asking for exactly its role's access.
+- Which engine and machine did the work is not in the name (it changes); planned: a commit trailer line.
+- `botplate list` and `botplate doctor` print the name next to role, machine, app id, access and installs.
 
 ## Layout
 Monorepo, pnpm workspaces. Node 20+, TypeScript, near-zero runtime deps (Node built-ins only at runtime; dev deps
@@ -28,12 +39,13 @@ such as typescript and a test runner are fine), MIT.
 - `action/`, `docs/`: empty for now.
 
 ## Commands
-- `botplate new <agent> [--machine M] [--org ORG] [--name NAME]`: calls packages/onboard through an interface the
-  CLI defines and stubs: `runManifestFlow({owner, org, name}) -> {appId, slug, pem, clientId}`. Default name as
-  above (owner = org if given, else the configured owner; machine defaults to the short hostname). Stores the
+- `botplate new <role> [--product P] [--org ORG] [--name "Display Name"] [--machine M]`: calls packages/onboard
+  through an interface the CLI defines and stubs: `runManifestFlow({owner, org, name, description, permissions}) ->
+  {appId, slug, pem, clientId}`. Default name as above (product from --product, BOTPLATE_PRODUCT or config; owner =
+  org if given, else the configured owner; machine, recorded for `list`, defaults to the short hostname). Stores the
   result in the signer.
-- `botplate run <agent> [--repo owner/name] -- <cmd...>`: resolve the repo from the git remote if not given; ask the
-  signer for an installation token restricted to that repo id (`repository_ids`) and minimum permissions; spawn cmd
+- `botplate run <role> [--repo owner/name] -- <cmd...>`: resolve the repo from the git remote if not given; ask the
+  signer for an installation token restricted to that repo id (`repository_ids`) and the role's access; spawn cmd
   with:
   - `GH_TOKEN` and `GITHUB_TOKEN` = the bot token
   - `GIT_CONFIG_GLOBAL` = a temp config with `user.name <slug>[bot]`, `user.email

@@ -5,8 +5,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { appName } from '../src/naming.js';
-import { appJwt, github, minimumPermissions, type GitHubClient } from '../src/github.js';
+import { appName, slugFor, ROLES } from '../src/naming.js';
+import { appJwt, github, type GitHubClient } from '../src/github.js';
 import { signerKey } from '../src/keychain.js';
 import { locations } from '../src/paths.js';
 import { Signer, serve, type Token, type Request } from '../src/signer.js';
@@ -15,8 +15,9 @@ import { botEnvironment, credential, repoFromRemote, runBot } from '../src/run.j
 import { main } from '../src/index.js';
 
 const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-const registration = { type: 'add', agent: 'codex', machine: 'mammoth', name: 'pd-codex-mammoth-bot', manifest: { appId: 123, slug: 'pd-codex-mammoth-bot', pem, clientId: 'client' } } as const;
-const tokenRequest = { type: 'token', agent: 'codex', repo: 'pd/relay' } as const;
+const registration = { type: 'add', agent: 'software-engineer', machine: 'mammoth', name: 'Relay Software Engineer', manifest: { appId: 123, slug: 'relay-software-engineer', pem, clientId: 'client' } } as const;
+const tokenRequest = { type: 'token', agent: 'software-engineer', repo: 'pd/relay' } as const;
+const engineerAccess = { contents: 'write', pull_requests: 'write' };
 const fixtureToken: Token = { token: 'bot-token', expiresAt: Date.now() + 3600000, slug: registration.manifest.slug, botUserId: 456 };
 const temp = () => mkdtempSync(path.join(os.tmpdir(), 'botplate-test-'));
 const client = (signer: Signer): SignerClient => async <T>(request: Request) => await signer.handle(request) as T;
@@ -30,26 +31,51 @@ function mockApi(now: () => number, calls: unknown[][]): GitHubClient {
   };
 }
 
-test('plainspoken default name', () => assert.equal(appName('pd', 'codex', 'mammoth'), 'pd-codex-mammoth-bot'));
-test('name normalization', () => assert.equal(appName(' PD ', 'Co__DEX', '--Mammoth  One--'), 'pd-co-dex-mammoth-one-bot'));
-test('34 character name is allowed, 35 refuses with full name and options', () => {
-  assert.equal(appName('pd', 'codex', 'a'.repeat(21)).length, 34);
-  assert.throws(() => appName('pd', 'codex', 'a'.repeat(22)), /pd-codex-a{22}-bot.*34.*--machine.*--name/);
+test('role names: professional, capitalized, no owner prefix, no "bot"', () => {
+  assert.equal(appName('Relay', 'software-engineer'), 'Relay Software Engineer');
+  assert.equal(appName('Relay', 'code-reviewer'), 'Relay Code Reviewer');
+  assert.equal(appName('Relay', 'release-engineer'), 'Relay Release Engineer');
+  assert.equal(appName('  relay  ', 'code-reviewer'), 'Relay Code Reviewer');
+  for (const key of Object.keys(ROLES)) assert.ok(!/bot|pd/i.test(appName('Relay', key)));
+  assert.equal(slugFor('Relay Software Engineer'), 'relay-software-engineer');
 });
-test('override must identify a bot and obey characters and length', () => {
-  assert.equal(appName('pd', 'codex', 'mammoth', 'My__Bot'), 'my-bot');
-  assert.throws(() => appName('pd', 'codex', 'mammoth', 'cute'), /must end in -bot/);
-  assert.throws(() => appName('pd', 'codex', 'mammoth', 'bad!-bot'), /Invalid bot name/);
-  assert.throws(() => appName('pd', 'codex', 'mammoth', 'a'.repeat(31) + '-bot'), /34 characters/);
+test('unknown role, bad override, "bot" in name and 34-character limit refuse with the reason', () => {
+  assert.throws(() => appName('Relay', 'fixer'), /Unknown role 'fixer'.*software-engineer/);
+  assert.throws(() => appName('Relay', 'toString'), /Unknown role/);
+  assert.equal(appName('Relay', 'code-reviewer', 'Relay   Code Review'), 'Relay Code Review');
+  assert.throws(() => appName('Relay', 'code-reviewer', 'relay reviewer'), /capital letter/);
+  assert.throws(() => appName('Relay', 'code-reviewer', 'Relay Review-Bot'), /capital letter/);
+  assert.throws(() => appName('Relay', 'code-reviewer', 'Relay Review Bot'), /must not contain "bot"/);
+  assert.throws(() => appName('Relay', 'code-reviewer', 'A' + 'a'.repeat(34)), /35 characters; GitHub allows 34/);
+  assert.equal(appName('Abcdefghijklmnop', 'release-engineer').length, 33);
+  assert.throws(() => appName('Abcdefghijklmnopqr', 'release-engineer'), /--product or --name/);
 });
-test('new passes normalized default to stub and stores result', async () => {
+test('roles get only the access their job needs; the reviewer cannot push', () => {
+  assert.deepEqual(ROLES['software-engineer'].permissions, engineerAccess);
+  assert.deepEqual(ROLES['code-reviewer'].permissions, { contents: 'read', pull_requests: 'write' });
+  assert.deepEqual(ROLES['release-engineer'].permissions, { contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read' });
+});
+test('new passes the role name and role access to the stub and stores result', async () => {
   const dir = temp();
   try {
     const signer = new Signer(dir, Buffer.alloc(32), mockApi(Date.now, []));
-    assert.equal(await main(['new', 'codex', '--org', 'pd', '--machine', 'Mammoth'], client(signer), async input => {
-      assert.deepEqual(input, { owner: 'pd', org: 'pd', name: registration.name }); return registration.manifest;
+    assert.equal(await main(['new', 'software-engineer', '--product', 'relay', '--org', 'pd', '--machine', 'Mammoth'], client(signer), async input => {
+      assert.deepEqual(input, { owner: 'pd', org: 'pd', name: registration.name, description: 'Software Engineer: writes code, pushes branches and opens pull requests', permissions: engineerAccess });
+      return registration.manifest;
     }), 0);
-    assert.equal((await signer.handle({ type: 'list' }) as {name: string}[])[0].name, registration.name);
+    const listed = (await signer.handle({ type: 'list' }) as {name: string; permissions: object}[])[0];
+    assert.equal(listed.name, registration.name);
+    assert.deepEqual(listed.permissions, engineerAccess);
+    await assert.rejects(main(['new', 'fixer', '--product', 'Relay', '--org', 'pd'], client(signer), async () => assert.fail('no app for an unknown role')), /Unknown role/);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+});
+test('code reviewer token asks GitHub for read-only contents', async () => {
+  const dir = temp(); const calls: unknown[][] = [];
+  try {
+    const signer = new Signer(dir, Buffer.alloc(32), mockApi(Date.now, calls));
+    await signer.handle({ ...registration, agent: 'code-reviewer', name: 'Relay Code Reviewer', manifest: { ...registration.manifest, slug: 'relay-code-reviewer' } });
+    await signer.handle({ type: 'token', agent: 'code-reviewer', repo: 'pd/relay' });
+    assert.deepEqual(calls.find(c => c[0] === 'token'), ['token', 12, 34, { contents: 'read', pull_requests: 'write' }]);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 test('scope, cache and refresh at 50 minutes with fake clock', async () => {
@@ -59,7 +85,7 @@ test('scope, cache and refresh at 50 minutes with fake clock', async () => {
     await signer.handle(registration);
     const first = await signer.handle(tokenRequest) as Token;
     assert.equal(first.botUserId, 456);
-    assert.deepEqual(calls, [['installation','pd/relay'], ['repo','pd/relay',12], ['token',12,34,minimumPermissions], ['user', registration.manifest.slug]]);
+    assert.deepEqual(calls, [['installation','pd/relay'], ['repo','pd/relay',12], ['token',12,34,engineerAccess], ['user', registration.manifest.slug]]);
     time += 49 * 60000;
     assert.deepEqual(await signer.handle(tokenRequest), first);
     time += 60000;
@@ -75,10 +101,10 @@ test('GitHub client sends exact narrowly scoped token body and user endpoint (mo
     return new Response(JSON.stringify({id: 456, token: 'bot', expires_at: new Date().toISOString()}));
   };
   try {
-    await github.token(12, 34, minimumPermissions, 'jwt');
-    await github.botUserId('pd-codex-mammoth-bot', 'bot');
+    await github.token(12, 34, engineerAccess as never, 'jwt');
+    await github.botUserId('relay-software-engineer', 'bot');
     assert.deepEqual(JSON.parse(calls[0].body!), { repository_ids: [34], permissions: { contents: 'write', pull_requests: 'write' } });
-    assert.match(calls[1].url, /\/users\/pd-codex-mammoth-bot%5Bbot%5D$/);
+    assert.match(calls[1].url, /\/users\/relay-software-engineer%5Bbot%5D$/);
   } finally { globalThis.fetch = original; }
 });
 test('JWT claims are app id and specified time window', () => {
@@ -90,14 +116,14 @@ test('JWT claims are app id and specified time window', () => {
 test('isolated environment and bot user identity, ignoring inherited human credentials', () => {
   const dir = temp();
   try {
-    const env = botEnvironment('codex', 'pd/relay', fixtureToken, dir, { ...process.env, GH_TOKEN:'human', GITHUB_TOKEN:'human', GH_ENTERPRISE_TOKEN:'human', GITHUB_ENTERPRISE_TOKEN:'human', SSH_AUTH_SOCK:'/human/ssh', GH_CONFIG_DIR:'/human/gh', GIT_CONFIG_COUNT:'1', GIT_CONFIG_KEY_0:'credential.helper', GIT_CONFIG_VALUE_0:'human' });
+    const env = botEnvironment('software-engineer', 'pd/relay', fixtureToken, dir, { ...process.env, GH_TOKEN:'human', GITHUB_TOKEN:'human', GH_ENTERPRISE_TOKEN:'human', GITHUB_ENTERPRISE_TOKEN:'human', SSH_AUTH_SOCK:'/human/ssh', GH_CONFIG_DIR:'/human/gh', GIT_CONFIG_COUNT:'1', GIT_CONFIG_KEY_0:'credential.helper', GIT_CONFIG_VALUE_0:'human' });
     assert.equal(env.GH_TOKEN, 'bot-token'); assert.equal(env.GITHUB_TOKEN, 'bot-token');
     for (const key of ['GH_ENTERPRISE_TOKEN','GITHUB_ENTERPRISE_TOKEN','SSH_AUTH_SOCK']) assert.equal(env[key], undefined);
     assert.equal(env.GIT_CONFIG_NOSYSTEM, '1'); assert.equal(env.GIT_SSH_COMMAND,'false');
     assert.equal(env.GH_CONFIG_DIR, path.join(dir,'gh'));
     const config = readFileSync(env.GIT_CONFIG_GLOBAL!, 'utf8');
-    assert.match(config, /name = pd-codex-mammoth-bot\[bot\]/);
-    assert.match(config, /email = 456\+pd-codex-mammoth-bot\[bot\]@users.noreply.github.com/);
+    assert.match(config, /name = relay-software-engineer\[bot\]/);
+    assert.match(config, /email = 456\+relay-software-engineer\[bot\]@users.noreply.github.com/);
     assert.match(config, /helper =\s*\n\s*helper = .*credential/);
     assert.match(config, /insteadOf = git@github.com:/); assert.match(config, /insteadOf = ssh:\/\/git@github.com\//);
   } finally { rmSync(dir,{recursive:true,force:true}); }
@@ -110,7 +136,7 @@ test('signer unavailable or mint failure never spawns child with inherited human
   try {
     for (const message of ['signer down', 'mint failed']) {
       const ask: SignerClient = async () => { throw new Error(message); };
-      await assert.rejects(runBot('codex','pd/relay',['never'],ask, (() => { assert.fail('child spawned'); }) as never), new RegExp(message));
+      await assert.rejects(runBot('software-engineer','pd/relay',['never'],ask, (() => { assert.fail('child spawned'); }) as never), new RegExp(message));
     }
   } finally {
     for (const key of ['GH_TOKEN', 'SSH_AUTH_SOCK', 'GH_CONFIG_DIR']) {
@@ -127,7 +153,7 @@ test('real git credential lookup cannot execute a repository-local human helper'
     const git = (args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
     assert.equal(git(['init', '--quiet']).status, 0);
     assert.equal(git(['config', 'credential.helper', `!echo human > '${marker}'`]).status, 0);
-    const env = botEnvironment('codex', 'pd/relay', fixtureToken, dir);
+    const env = botEnvironment('software-engineer', 'pd/relay', fixtureToken, dir);
     const result = spawnSync('git', ['credential', 'fill'], { cwd: repo, env, input: 'protocol=https\nhost=evil.com\n\n', encoding: 'utf8' });
     assert.notEqual(result.status, 0);
     assert.ok(!result.stdout.includes('password='));
@@ -136,12 +162,12 @@ test('real git credential lookup cannot execute a repository-local human helper'
 });
 test('child receives bot token and exit code passes through', async () => {
   const ask: SignerClient = async <T>() => fixtureToken as T;
-  const code = await runBot('codex','pd/relay',[process.execPath,'-e','process.exit(process.env.GH_TOKEN === "bot-token" ? 17 : 1)'],ask);
+  const code = await runBot('software-engineer','pd/relay',[process.execPath,'-e','process.exit(process.env.GH_TOKEN === "bot-token" ? 17 : 1)'],ask);
   assert.equal(code,17);
 });
 test('credential helper checks exact host and protocol, store and erase are no-ops', async () => {
   let calls = 0; const ask: SignerClient = async <T>() => { calls++; return fixtureToken as T; };
-  const env = { BOTPLATE_AGENT:'codex', BOTPLATE_REPO:'pd/relay' };
+  const env = { BOTPLATE_AGENT:'software-engineer', BOTPLATE_REPO:'pd/relay' };
   assert.equal(await credential('get','protocol=https\nhost=github.com\n\n',env,ask),'username=x-access-token\npassword=bot-token\n\n');
   for (const [protocol,host] of [['https','gist.github.com'],['https','evil.com'],['http','github.com']]) await assert.rejects(credential('get',`protocol=${protocol}\nhost=${host}\n`,env,ask), /refused/);
   for (const action of ['store','erase']) assert.equal(await credential(action,'',env,ask),'');
@@ -154,7 +180,7 @@ test('signer socket, every request excludes PEM, encrypted storage and remove', 
   const server = await serve(signer,socket);
   try {
     assert.equal(statSync(run).mode & 0o777,0o700); assert.equal(statSync(socket).mode & 0o777,0o600);
-    for (const request of [{type:'ping'},registration,{type:'list'},tokenRequest,{type:'remove',agent:'codex'}] as Request[]) {
+    for (const request of [{type:'ping'},registration,{type:'list'},tokenRequest,{type:'remove',agent:'software-engineer'}] as Request[]) {
       const response = await connect(socket,request);
       assert.ok(!JSON.stringify(response).includes('PRIVATE KEY'));
       if (request.type !== 'ping') assert.ok(!readFileSync(path.join(dir,'agents.json'),'utf8').includes('PRIVATE KEY'));

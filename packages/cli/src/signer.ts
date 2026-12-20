@@ -2,13 +2,15 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync, lstatSync, unlinkSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { appJwt, github, minimumPermissions, type GitHubClient } from './github.js';
+import { appJwt, github, type GitHubClient, type Permissions } from './github.js';
+import { role as roleFor } from './naming.js';
 import { osKeychain, signerKey } from './keychain.js';
 import { locations } from './paths.js';
 import type { ManifestResult } from './manifest.js';
 import { serveWindowsPipe } from './windows-pipe.js';
 
-export interface AgentInfo { agent: string; machine: string; name: string; appId: number; slug: string; clientId: string; installs: number[] }
+// agent = the role key (software-engineer, code-reviewer, release-engineer); permissions come from the role.
+export interface AgentInfo { agent: string; machine: string; name: string; appId: number; slug: string; clientId: string; permissions: Permissions; installs: number[] }
 interface Stored extends AgentInfo { encrypted: string }
 export interface Token { token: string; expiresAt: number; slug: string; botUserId: number }
 export type Request = { type: 'ping' | 'list' } | { type: 'add'; agent: string; machine: string; name: string; manifest: ManifestResult } | { type: 'remove'; agent: string } | { type: 'token'; agent: string; repo: string };
@@ -16,8 +18,8 @@ export function validateRepo(repo: string): string {
   if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo) || repo.split('/').some(x => x === '.' || x === '..')) throw new Error('Expected GitHub repository owner/name');
   return repo.toLowerCase();
 }
-function publicInfo({ agent, machine, name, appId, slug, clientId, installs }: Stored): AgentInfo {
-  return { agent, machine, name, appId, slug, clientId, installs };
+function publicInfo({ agent, machine, name, appId, slug, clientId, permissions, installs }: Stored): AgentInfo {
+  return { agent, machine, name, appId, slug, clientId, permissions, installs };
 }
 export class Signer {
   private records: Stored[];
@@ -57,7 +59,9 @@ export class Signer {
         const { agent, machine, name, manifest } = request;
         if (this.records.some(r => r.agent === agent)) throw new Error('Agent already exists');
         if (!agent || !machine || !name || !manifest?.pem || !Number.isSafeInteger(manifest.appId) || !/^[a-z0-9-]+$/.test(manifest.slug)) throw new Error('Invalid agent registration');
-        const record = { agent, machine, name, appId: manifest.appId, slug: manifest.slug, clientId: manifest.clientId, installs: [], encrypted: this.encrypt(manifest.pem) };
+        // Permissions are fixed by the role here, in the signer; a caller cannot ask for more.
+        const permissions = { ...roleFor(agent).permissions };
+        const record = { agent, machine, name, appId: manifest.appId, slug: manifest.slug, clientId: manifest.clientId, permissions, installs: [], encrypted: this.encrypt(manifest.pem) };
         this.save([...this.records, record]);
         return publicInfo(record);
       }
@@ -91,7 +95,7 @@ export class Signer {
     const installation = await this.api.installation(repo, jwt);
     const repositoryId = await this.api.repositoryId(repo, jwt, installation);
     if (!Number.isSafeInteger(installation) || installation <= 0 || !Number.isSafeInteger(repositoryId) || repositoryId <= 0) throw new Error('Invalid GitHub identifiers');
-    const response = await this.api.token(installation, repositoryId, minimumPermissions, jwt);
+    const response = await this.api.token(installation, repositoryId, roleFor(record.agent).permissions, jwt);
     const botUserId = await this.api.botUserId(record.slug, response.token);
     const expiresAt = Date.parse(response.expires_at);
     if (!response.token || !Number.isSafeInteger(botUserId) || botUserId <= 0 || !Number.isFinite(expiresAt) || expiresAt <= this.now() + 600_000) throw new Error('Invalid installation token response');
