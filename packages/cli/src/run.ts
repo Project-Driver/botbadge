@@ -22,7 +22,7 @@ const helper = `!${shellQuote(process.execPath)} ${shellQuote(fileURLToPath(new 
 export function botEnvironment(agent: string, repo: string, token: Token, dir: string, inherited = process.env): NodeJS.ProcessEnv {
   const env = { ...inherited };
   for (const key of Object.keys(env)) {
-    if (/^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|SSH_AUTH_SOCK|GIT_CONFIG.*|GIT_SSH.*|GIT_ASKPASS|SSH_ASKPASS|GIT_TERMINAL_PROMPT|GH_HOST|GH_REPO)$/i.test(key)) delete env[key];
+    if (/^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|SSH_AUTH_SOCK|GIT_CONFIG.*|GIT_SSH.*|GIT_ASKPASS|SSH_ASKPASS|GIT_TERMINAL_PROMPT|GH_HOST|GH_REPO|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_NAMESPACE|GIT_INDEX_FILE|GIT_OBJECT_DIRECTORY|GIT_ALTERNATE_OBJECT_DIRECTORIES|GIT_CEILING_DIRECTORIES|GIT_DISCOVERY_ACROSS_FILESYSTEM)$/i.test(key)) delete env[key];
   }
   const name = `${token.slug}[bot]`;
   const email = `${token.botUserId}+${name}@users.noreply.github.com`;
@@ -58,9 +58,13 @@ export function assertNoRepoCredentials(cwd = process.cwd()): void {
   const git = (args: string[]) => spawnSync('git', args, { cwd, encoding: 'utf8', env });
   const inRepo = git(['rev-parse', '--git-dir']);
   if (inRepo.error) throw new Error('Refusing to run: could not run git to check this folder');
-  if (inRepo.status !== 0) return; // not a git repo: no repo config to check
+  if (inRepo.status !== 0) {
+    if (/not a git repository/i.test(inRepo.stderr)) return; // confirmed not a repo: no repo config to check
+    throw new Error('Refusing to run: could not check this folder\'s git repo');
+  }
   const read = (pattern: string) => {
     const result = git(['config', '--includes', '--get-regexp', pattern]);
+    if (result.error) throw new Error('Refusing to run: could not read this repo\'s git config');
     if (result.status === 0) return result.stdout;
     if (result.status === 1) return '';
     throw new Error('Refusing to run: could not read this repo\'s git config');
