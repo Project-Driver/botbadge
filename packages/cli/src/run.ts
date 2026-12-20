@@ -3,8 +3,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { SignerClient } from './client.js';
-import { validateRepo, type Token } from './signer.js';
+import type { StoreClient } from './client.js';
+import { validateRepo, type Token } from './store.js';
 
 export function repoFromRemote(remote: string): string {
   const match = remote.trim().match(/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+\/[^/]+?)(?:\.git)?\/?$/i);
@@ -73,7 +73,7 @@ export function assertNoRepoCredentials(cwd = process.cwd()): void {
   const urls = read('^(remote\\..*\\.(push)?url|url\\..*\\.(push)?insteadof)$');
   if (/:\/\/[^/\s]*@/.test(urls.replace(/ssh:\/\/git@/gi, ''))) throw new Error('Refusing to run: a remote URL in this repo has a user or token embedded in it. Use a plain https://github.com/owner/name URL.');
 }
-export async function runBot(agent: string, repo: string, command: string[], ask: SignerClient, spawnChild = spawn, cwd = process.cwd()): Promise<number> {
+export async function runBot(agent: string, repo: string, command: string[], ask: StoreClient, spawnChild = spawn, cwd = process.cwd()): Promise<number> {
   if (!command.length) throw new Error('Expected a command after --');
   assertNoRepoCredentials(cwd);
   const token = await ask<Token>({ type: 'token', agent, repo });
@@ -94,7 +94,7 @@ export async function runBot(agent: string, repo: string, command: string[], ask
     } finally { clearInterval(refresh); process.off('SIGINT', onInt); process.off('SIGTERM', onTerm); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
-export async function credential(action: string, input: string, env: NodeJS.ProcessEnv, ask: SignerClient): Promise<string> {
+export async function credential(action: string, input: string, env: NodeJS.ProcessEnv, ask: StoreClient): Promise<string> {
   if (action === 'store' || action === 'erase') return '';
   if (action !== 'get') throw new Error('Unknown credential operation');
   const fields = new Map(input.split(/\r?\n/).filter(line => line.includes('=')).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));

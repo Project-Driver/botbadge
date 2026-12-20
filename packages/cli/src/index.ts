@@ -1,15 +1,15 @@
 #!/usr/bin/env node
+// BotBadge: give each AI job its own named GitHub bot. Two commands matter: setup and run.
 import os from 'node:os';
 import path from 'node:path';
-import { readFileSync, mkdtempSync, rmSync, realpathSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
+import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { askSigner, type SignerClient } from './client.js';
+import { localStore, type StoreClient } from './client.js';
 import { appName, normalize, role, ROLES } from './naming.js';
 import { runManifestFlow } from './manifest.js';
 import { locations } from './paths.js';
-import { startSigner, type AgentInfo, type Token } from './signer.js';
-import { botEnvironment, credential, resolveRepo, runBot } from './run.js';
+import type { AgentInfo } from './store.js';
+import { credential, resolveRepo, runBot } from './run.js';
 
 function options(args: string[], allowed: string[]) {
   const result: Record<string, string> = {};
@@ -28,33 +28,39 @@ function config(): { owner?: string; product?: string } {
 }
 function owner() {
   const value = process.env.BOTBADGE_OWNER ?? config().owner;
-  if (!value) throw new Error('Configure owner with BOTBADGE_OWNER or ~/.botbadge/config.json, or use --org');
+  if (!value) throw new Error('Say whose GitHub account the bots belong to with --org, BOTBADGE_OWNER or ~/.botbadge/config.json');
   return value;
 }
 function productName() {
   const value = process.env.BOTBADGE_PRODUCT ?? config().product;
-  if (!value) throw new Error('Name the product the bot works on with --product (e.g. --product Relay), BOTBADGE_PRODUCT or ~/.botbadge/config.json');
+  if (!value) throw new Error('Name the product the bots work on with --product (e.g. --product Relay), BOTBADGE_PRODUCT or ~/.botbadge/config.json');
   return value;
 }
-export async function main(args: string[], ask: SignerClient = askSigner, manifestFlow = runManifestFlow): Promise<number> {
+const USAGE = [
+  'Usage: botbadge setup [--product P] [--org ORG] [--roles r1,r2] [--name "Display Name"] [--machine M]',
+  '       botbadge run <role> [--repo owner/name] -- <cmd...>',
+  '       botbadge list | remove <role>',
+  'Roles (setup makes all three unless --roles says otherwise):',
+  ...Object.entries(ROLES).map(([key, r]) => `  ${key.padEnd(18)} "<Product> ${r.title}": ${r.does}`),
+].join('\n');
+
+export async function main(args: string[], ask: StoreClient = localStore, manifestFlow = runManifestFlow): Promise<number> {
   const [command, ...rest] = args;
-  if (command === 'signer') { await startSigner(); return 0; }
-  if (command === 'new') {
-    const [agent, ...flags] = rest;
-    if (!agent || agent.startsWith('--')) throw new Error(`Expected a role: ${Object.keys(ROLES).join(', ')}`);
-    role(agent);
-    const opts = options(flags, ['--product', '--machine', '--org', '--name']);
+  if (command === 'setup') {
+    const opts = options(rest, ['--product', '--machine', '--org', '--roles', '--name']);
+    const roles = (opts['--roles'] ?? Object.keys(ROLES).join(',')).split(',').map(r => r.trim()).filter(Boolean);
+    roles.forEach(role);
+    if (opts['--name'] && roles.length !== 1) throw new Error('--name names one bot; use it with --roles <one role>');
     const machine = normalize(opts['--machine'] ?? os.hostname().split('.')[0]);
     const namespace = opts['--org'] ?? owner();
-    const name = appName(opts['--name'] ? '' : (opts['--product'] ?? productName()), agent, opts['--name']);
-    const r = role(agent);
-    const manifest = await manifestFlow({ owner: namespace, org: opts['--org'], name, description: `${r.title}: ${r.does}`, permissions: { ...r.permissions } });
-    printAgent(await ask<AgentInfo>({ type: 'add', agent, machine, name, manifest }));
+    const product = opts['--name'] ? '' : (opts['--product'] ?? productName());
+    const names = roles.map(key => appName(product, key, opts['--name'])); // check every name before any GitHub step
+    for (const [i, key] of roles.entries()) {
+      const r = role(key);
+      const manifest = await manifestFlow({ owner: namespace, org: opts['--org'], name: names[i], description: `${r.title}: ${r.does}`, permissions: { ...r.permissions } });
+      printAgent(await ask<AgentInfo>({ type: 'add', agent: key, machine, name: names[i], manifest }));
+    }
     return 0;
-  }
-  if (command === 'remove') {
-    if (rest.length !== 1) throw new Error('Expected one role');
-    await ask({ type: 'remove', agent: rest[0] }); return 0;
   }
   if (command === 'run') {
     const boundary = rest.indexOf('--');
@@ -62,42 +68,18 @@ export async function main(args: string[], ask: SignerClient = askSigner, manife
     const opts = options(rest.slice(1, boundary), ['--repo']);
     return runBot(rest[0], resolveRepo(opts['--repo']), rest.slice(boundary + 1), ask);
   }
+  if (command === 'list') { (await ask<AgentInfo[]>({ type: 'list' })).forEach(printAgent); return 0; }
+  if (command === 'remove') {
+    if (rest.length !== 1) throw new Error('Expected one role');
+    await ask({ type: 'remove', agent: rest[0] }); return 0;
+  }
+  // Internal: git calls this as its credential helper inside `botbadge run`.
   if (command === 'credential') {
     const action = rest[0] ?? 'get';
     const input = action === 'get' ? readFileSync(0, 'utf8') : '';
     process.stdout.write(await credential(action, input, process.env, ask)); return 0;
   }
-  if (command === 'list' || command === 'doctor') {
-    const agents = await ask<AgentInfo[]>({ type: 'list' });
-    agents.forEach(printAgent);
-    if (command === 'list') return 0;
-    const opts = options(rest, ['--repo']);
-    const repo = resolveRepo(opts['--repo']);
-    if (!agents.length) { console.log('FAIL no registered roles'); return 1; }
-    let failed = false;
-    for (const agent of agents) {
-      const dir = mkdtempSync(path.join(os.tmpdir(), 'botbadge-doctor-'));
-      try {
-        const token = await ask<Token>({ type: 'token', agent: agent.agent, repo });
-        console.log(`PASS ${agent.name} test token`);
-        const env = botEnvironment(agent.agent, repo, token, dir);
-        const check = spawnSync('git', ['credential', 'fill'], { env, input: 'protocol=https\nhost=evil.invalid\n\n', encoding: 'utf8' });
-        const ssh = spawnSync('git', ['ls-remote', 'ssh://git@127.0.0.1/botbadge-doctor'], { env, encoding: 'utf8', timeout: 5000 });
-        if (check.status === 0 || check.stdout.includes('password=') || ssh.status === 0 || env.SSH_AUTH_SOCK || env.GH_ENTERPRISE_TOKEN || env.GITHUB_ENTERPRISE_TOKEN) throw new Error('Credential isolation check failed');
-        console.log(`PASS ${agent.name} blocked foreign credential and SSH access`);
-      } catch { failed = true; console.log(`FAIL ${agent.name} token or credential isolation check`); }
-      finally { rmSync(dir, { recursive: true, force: true }); }
-    }
-    return failed ? 1 : 0;
-  }
-  console.log([
-    'Usage: botbadge new <role> [--product P] [--org ORG] [--name "Display Name"] [--machine M]',
-    '       botbadge run <role> [--repo owner/name] -- <cmd...>',
-    '       botbadge credential | doctor [--repo owner/name] | list | remove <role> | signer',
-    'Roles:',
-    ...Object.entries(ROLES).map(([key, r]) => `  ${key.padEnd(18)} "<Product> ${r.title}": ${r.does}`),
-    'Configure owner and product with BOTBADGE_OWNER / BOTBADGE_PRODUCT or ~/.botbadge/config.json.',
-  ].join('\n'));
+  console.log(USAGE);
   return command === '--help' || command === undefined ? 0 : 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {

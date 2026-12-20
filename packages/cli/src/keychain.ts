@@ -13,8 +13,8 @@ export function osKeychain(platform = process.platform, data: string): Keychain 
   return {
     load() {
       let value: string | undefined;
-      if (platform === 'darwin') value = run('security', ['find-generic-password', '-s', 'botbadge', '-a', 'signer', '-w']);
-      else if (platform === 'linux') value = run('secret-tool', ['lookup', 'service', 'botbadge', 'account', 'signer']);
+      if (platform === 'darwin') value = run('security', ['find-generic-password', '-s', 'botbadge', '-a', 'encryption-key', '-w']);
+      else if (platform === 'linux') value = run('secret-tool', ['lookup', 'service', 'botbadge', 'account', 'encryption-key']);
       else if (platform === 'win32') {
         let protectedKey: string;
         try { protectedKey = readFileSync(dpapiFile, 'utf8'); } catch { return undefined; }
@@ -22,13 +22,13 @@ export function osKeychain(platform = process.platform, data: string): Keychain 
       }
       if (!value) return undefined;
       const key = Buffer.from(value, 'base64');
-      if (key.length !== 32) throw new Error('Invalid signer key in OS keychain');
+      if (key.length !== 32) throw new Error('Invalid BotBadge key in OS keychain');
       return key;
     },
     save(key) {
       const value = key.toString('base64');
-      if (platform === 'darwin') return run('security', ['add-generic-password', '-s', 'botbadge', '-a', 'signer', '-w', value, '-U']) !== undefined;
-      if (platform === 'linux') return run('secret-tool', ['store', '--label=BotBadge signer', 'service', 'botbadge', 'account', 'signer'], value) !== undefined;
+      if (platform === 'darwin') return run('security', ['add-generic-password', '-s', 'botbadge', '-a', 'encryption-key', '-w', value, '-U']) !== undefined;
+      if (platform === 'linux') return run('secret-tool', ['store', '--label=BotBadge', 'service', 'botbadge', 'account', 'encryption-key'], value) !== undefined;
       if (platform === 'win32') {
         const encrypted = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Convert]::FromBase64String([Console]::ReadLine()), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser))'], value + '\n');
         if (encrypted) { writeFileSync(dpapiFile, encrypted, { mode: 0o600 }); return true; }
@@ -37,13 +37,13 @@ export function osKeychain(platform = process.platform, data: string): Keychain 
     },
   };
 }
-export function signerKey(data: string, keychain: Keychain, warn = console.error): Buffer {
+export function encryptionKey(data: string, keychain: Keychain, warn = console.error): Buffer {
   const file = path.join(data, 'key');
   try {
     const key = readFileSync(file);
-    if (key.length !== 32) throw new Error('Invalid signer key file');
+    if (key.length !== 32) throw new Error('Invalid BotBadge key file');
     chmodSync(file, 0o600);
-    warn('Warning: signer uses a 0600 key file instead of the OS keychain');
+    warn('Warning: BotBadge uses a 0600 key file instead of the OS keychain');
     return key;
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   const existing = keychain.load();
@@ -51,7 +51,7 @@ export function signerKey(data: string, keychain: Keychain, warn = console.error
   const key = randomBytes(32);
   if (!keychain.save(key)) {
     writeFileSync(file, key, { mode: 0o600, flag: 'wx' });
-    warn('Warning: OS keychain unavailable; signer uses a 0600 key file');
+    warn('Warning: OS keychain unavailable; BotBadge uses a 0600 key file');
   }
   return key;
 }

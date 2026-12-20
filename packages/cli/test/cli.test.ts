@@ -7,10 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { appName, slugFor, ROLES } from '../src/naming.js';
 import { appJwt, github, type GitHubClient } from '../src/github.js';
-import { signerKey } from '../src/keychain.js';
+import { encryptionKey } from '../src/keychain.js';
 import { locations } from '../src/paths.js';
-import { Signer, serve, type Token, type Request } from '../src/signer.js';
-import { connect, type SignerClient } from '../src/client.js';
+import { Store, type Token, type Request } from '../src/store.js';
+import type { StoreClient } from '../src/client.js';
 import { botEnvironment, credential, repoFromRemote, runBot } from '../src/run.js';
 import { main } from '../src/index.js';
 
@@ -20,7 +20,7 @@ const tokenRequest = { type: 'token', agent: 'software-engineer', repo: 'pd/rela
 const engineerAccess = { contents: 'write', pull_requests: 'write' };
 const fixtureToken: Token = { token: 'bot-token', expiresAt: Date.now() + 3600000, slug: registration.manifest.slug, botUserId: 456 };
 const temp = () => mkdtempSync(path.join(os.tmpdir(), 'botbadge-test-'));
-const client = (signer: Signer): SignerClient => async <T>(request: Request) => await signer.handle(request) as T;
+const client = (signer: Store): StoreClient => async <T>(request: Request) => await signer.handle(request) as T;
 function mockApi(now: () => number, calls: unknown[][]): GitHubClient {
   return {
     async installations() { return [12]; },
@@ -58,28 +58,28 @@ test('roles get only the access their job needs; the reviewer cannot push', () =
   assert.deepEqual(ROLES['code-reviewer'].permissions, { contents: 'read', pull_requests: 'write' });
   assert.deepEqual(ROLES['release-engineer'].permissions, { contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read' });
 });
-test('new passes the role name and role access to the stub and stores result', async () => {
+test('setup passes the role name and role access to the stub and stores result', async () => {
   const dir = temp();
   try {
-    const signer = new Signer(dir, Buffer.alloc(32), mockApi(Date.now, []));
-    assert.equal(await main(['new', 'software-engineer', '--product', 'relay', '--org', 'pd', '--machine', 'Mammoth'], client(signer), async input => {
+    const signer = new Store(dir, Buffer.alloc(32), mockApi(Date.now, []));
+    assert.equal(await main(['setup', '--roles', 'software-engineer', '--product', 'relay', '--org', 'pd', '--machine', 'Mammoth'], client(signer), async input => {
       assert.deepEqual(input, { owner: 'pd', org: 'pd', name: registration.name, description: 'Software Engineer: writes code, pushes branches and opens pull requests', permissions: engineerAccess });
       return registration.manifest;
     }), 0);
     const listed = (await signer.handle({ type: 'list' }) as {name: string; permissions: object}[])[0];
     assert.equal(listed.name, registration.name);
     assert.deepEqual(listed.permissions, engineerAccess);
-    await assert.rejects(main(['new', 'fixer', '--product', 'Relay', '--org', 'pd'], client(signer), async () => assert.fail('no app for an unknown role')), /Unknown role/);
+    await assert.rejects(main(['setup', '--roles', 'fixer', '--product', 'Relay', '--org', 'pd'], client(signer), async () => assert.fail('no app for an unknown role')), /Unknown role/);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 test('every role: app created asking for its access, token minted with exactly that access', async () => {
   for (const [key, r] of Object.entries(ROLES)) {
     const dir = temp(); const calls: unknown[][] = [];
     try {
-      const signer = new Signer(dir, Buffer.alloc(32), mockApi(Date.now, calls));
+      const signer = new Store(dir, Buffer.alloc(32), mockApi(Date.now, calls));
       const name = appName('Relay', key);
       let asked: object | undefined;
-      assert.equal(await main(['new', key, '--product', 'Relay', '--org', 'pd', '--machine', 'mammoth'], client(signer), async input => {
+      assert.equal(await main(['setup', '--roles', key, '--product', 'Relay', '--org', 'pd', '--machine', 'mammoth'], client(signer), async input => {
         asked = input.permissions; return { ...registration.manifest, slug: slugFor(name) };
       }), 0);
       assert.deepEqual(asked, r.permissions);
@@ -88,10 +88,10 @@ test('every role: app created asking for its access, token minted with exactly t
     } finally { rmSync(dir, {recursive: true, force: true}); }
   }
 });
-test('signer re-checks names and slugs, and ignores extra permission fields from callers', async () => {
+test('store re-checks names and slugs, and ignores extra permission fields from callers', async () => {
   const dir = temp(); const calls: unknown[][] = [];
   try {
-    const signer = new Signer(dir, Buffer.alloc(32), mockApi(Date.now, calls));
+    const signer = new Store(dir, Buffer.alloc(32), mockApi(Date.now, calls));
     for (const [name, slug] of [['pd-codex-mammoth-bot', 'pd-codex-mammoth-bot'], ['Relay Review Bot', 'relay-review-bot'], ['Relay Code Reviewer', 'relay-software-engineer']]) {
       await assert.rejects(signer.handle({ ...registration, agent: 'code-reviewer', name, manifest: { ...registration.manifest, slug } }), /capitalize|bot|slug/);
     }
@@ -105,7 +105,7 @@ test('refuses to run in a repo whose own config could carry a human credential',
   try {
     const git = (args: string[]) => assert.equal(spawnSync('git', args, { cwd: dir, encoding: 'utf8' }).status, 0);
     git(['init', '--quiet']);
-    const ask: SignerClient = async <T>() => fixtureToken as T;
+    const ask: StoreClient = async <T>() => fixtureToken as T;
     const never = (() => { assert.fail('child spawned'); }) as never;
     git(['config', 'http.https://github.com/.extraHeader', 'AUTHORIZATION: basic human']);
     await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], ask, never, dir), /extraHeader/);
@@ -135,7 +135,7 @@ test('refuses to run in a repo whose own config could carry a human credential',
 test('scope, cache and refresh at 50 minutes with fake clock', async () => {
   const dir = temp(); let time = Date.now(); const calls: unknown[][] = [];
   try {
-    const signer = new Signer(dir, Buffer.alloc(32), mockApi(() => time, calls), () => time);
+    const signer = new Store(dir, Buffer.alloc(32), mockApi(() => time, calls), () => time);
     await signer.handle(registration);
     const first = await signer.handle(tokenRequest) as Token;
     assert.equal(first.botUserId, 456);
@@ -182,14 +182,14 @@ test('isolated environment and bot user identity, ignoring inherited human crede
     assert.match(config, /insteadOf = git@github.com:/); assert.match(config, /insteadOf = ssh:\/\/git@github.com\//);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
-test('signer unavailable or mint failure never spawns child with inherited human creds', async () => {
+test('store or mint failure never spawns child with inherited human creds', async () => {
   const dir = temp();
   const previous = { ...process.env };
   writeFileSync(path.join(dir, 'hosts.yml'), 'github.com:\n  oauth_token: human\n');
   Object.assign(process.env, { GH_TOKEN: 'human', SSH_AUTH_SOCK: '/human/ssh', GH_CONFIG_DIR: dir });
   try {
-    for (const message of ['signer down', 'mint failed']) {
-      const ask: SignerClient = async () => { throw new Error(message); };
+    for (const message of ['store unreadable', 'mint failed']) {
+      const ask: StoreClient = async () => { throw new Error(message); };
       await assert.rejects(runBot('software-engineer','pd/relay',['never'],ask, (() => { assert.fail('child spawned'); }) as never), new RegExp(message));
     }
   } finally {
@@ -215,47 +215,57 @@ test('real git credential lookup cannot execute a repository-local human helper'
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 test('child receives bot token and exit code passes through', async () => {
-  const ask: SignerClient = async <T>() => fixtureToken as T;
+  const ask: StoreClient = async <T>() => fixtureToken as T;
   const code = await runBot('software-engineer','pd/relay',[process.execPath,'-e','process.exit(process.env.GH_TOKEN === "bot-token" ? 17 : 1)'],ask);
   assert.equal(code,17);
 });
 test('credential helper checks exact host and protocol, store and erase are no-ops', async () => {
-  let calls = 0; const ask: SignerClient = async <T>() => { calls++; return fixtureToken as T; };
+  let calls = 0; const ask: StoreClient = async <T>() => { calls++; return fixtureToken as T; };
   const env = { BOTBADGE_AGENT:'software-engineer', BOTBADGE_REPO:'pd/relay' };
   assert.equal(await credential('get','protocol=https\nhost=github.com\n\n',env,ask),'username=x-access-token\npassword=bot-token\n\n');
   for (const [protocol,host] of [['https','gist.github.com'],['https','evil.com'],['http','github.com']]) await assert.rejects(credential('get',`protocol=${protocol}\nhost=${host}\n`,env,ask), /refused/);
   for (const action of ['store','erase']) assert.equal(await credential(action,'',env,ask),'');
   assert.equal(calls,1);
 });
-test('signer socket, every request excludes PEM, encrypted storage and remove', async () => {
-  const dir = temp(); const run = path.join(dir,'run'); mkdirSync(run,{mode:0o700});
-  const socket = path.join(run,'signer.sock');
-  const signer = new Signer(dir, Buffer.alloc(32), mockApi(Date.now, []));
-  const server = await serve(signer,socket);
+test('no response ever carries the PEM; storage is encrypted; remove works', async () => {
+  const dir = temp();
+  const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, []));
   try {
-    assert.equal(statSync(run).mode & 0o777,0o700); assert.equal(statSync(socket).mode & 0o777,0o600);
-    for (const request of [{type:'ping'},registration,{type:'list'},tokenRequest,{type:'remove',agent:'software-engineer'}] as Request[]) {
-      const response = await connect(socket,request);
+    for (const request of [registration, {type:'list'}, tokenRequest, {type:'remove',agent:'software-engineer'}] as Request[]) {
+      const response = await store.handle(request);
       assert.ok(!JSON.stringify(response).includes('PRIVATE KEY'));
-      if (request.type !== 'ping') assert.ok(!readFileSync(path.join(dir,'agents.json'),'utf8').includes('PRIVATE KEY'));
+      assert.ok(!readFileSync(path.join(dir,'agents.json'),'utf8').includes('PRIVATE KEY'));
     }
-    await assert.rejects(connect(socket, {type:'pem'} as never), /Signer request failed/);
-  } finally { await new Promise<void>(resolve => server.close(() => resolve())); rmSync(dir,{recursive:true,force:true}); }
+    assert.equal(statSync(path.join(dir,'agents.json')).mode & 0o777, 0o600);
+    await assert.rejects(store.handle({type:'pem'} as never), /Unknown request/);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
 });
-test('Linux and Windows paths and pipe name', () => {
-  assert.deepEqual(locations('linux', {XDG_RUNTIME_DIR:'/run/user/1000'}, '/home/omar','omar'), {data:'/home/omar/.botbadge',run:'/run/user/1000/botbadge',socket:'/run/user/1000/botbadge/signer.sock'});
-  assert.equal(locations('linux', {}, '/home/omar','omar').socket,'/home/omar/.botbadge/run/signer.sock');
-  assert.deepEqual(locations('win32',{},'C:\\Users\\Omar','omar'),{data:'C:\\Users\\Omar\\.botbadge',run:'C:\\Users\\Omar\\.botbadge\\run',socket:'\\\\.\\pipe\\botbadge-omar'});
+test('setup makes all three role bots in one go, and checks every name before any GitHub step', async () => {
+  const dir = temp();
+  try {
+    const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, []));
+    const made: string[] = [];
+    assert.equal(await main(['setup', '--product', 'Relay', '--org', 'pd', '--machine', 'mammoth'], client(store), async input => {
+      made.push(input.name); return { ...registration.manifest, slug: slugFor(input.name) };
+    }), 0);
+    assert.deepEqual(made, ['Relay Software Engineer', 'Relay Code Reviewer', 'Relay Release Engineer']);
+    await assert.rejects(main(['setup', '--product', 'Abcdefghijklmnopqr', '--org', 'pd'], client(store), async () => assert.fail('no GitHub step when a name is bad')), /34/);
+    await assert.rejects(main(['setup', '--name', 'Relay Code Review', '--org', 'pd'], client(store), async () => assert.fail('one name for many bots')), /--roles <one role>/);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+test('Linux and Windows data folders', () => {
+  assert.deepEqual(locations('linux', '/home/omar'), {data:'/home/omar/.botbadge'});
+  assert.deepEqual(locations('win32', 'C:\\Users\\Omar'), {data:'C:\\Users\\Omar\\.botbadge'});
 });
 test('keychain interface and fallback key file warning and permissions', () => {
   const dir = temp(); const warnings: string[] = []; const warn = (value:string) => warnings.push(value);
   try {
     const key = Buffer.alloc(32,7);
-    assert.deepEqual(signerKey(dir,{load:()=>key,save:()=>assert.fail()},warn),key);
+    assert.deepEqual(encryptionKey(dir,{load:()=>key,save:()=>assert.fail()},warn),key);
     const fallback = {load:()=>undefined,save:()=>false};
-    const generated = signerKey(dir,fallback,warn);
+    const generated = encryptionKey(dir,fallback,warn);
     assert.equal(statSync(path.join(dir,'key')).mode & 0o777,0o600);
-    assert.deepEqual(signerKey(dir,fallback,warn),generated); assert.equal(warnings.length,2);
+    assert.deepEqual(encryptionKey(dir,fallback,warn),generated); assert.equal(warnings.length,2);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 test('GitHub remote parsing supports HTTPS and both SSH forms', () => {
