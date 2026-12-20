@@ -1,19 +1,17 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync, lstatSync, unlinkSync } from 'node:fs';
-import net from 'node:net';
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { appJwt, github, type GitHubClient, type Permissions } from './github.js';
 import { checkName, role as roleFor, slugFor } from './naming.js';
-import { osKeychain, signerKey } from './keychain.js';
+import { osKeychain, encryptionKey } from './keychain.js';
 import { locations } from './paths.js';
 import type { ManifestResult } from './manifest.js';
-import { serveWindowsPipe } from './windows-pipe.js';
 
 // agent = the role key (software-engineer, code-reviewer, release-engineer); permissions come from the role.
 export interface AgentInfo { agent: string; machine: string; name: string; appId: number; slug: string; clientId: string; permissions: Permissions; installs: number[] }
 interface Stored extends AgentInfo { encrypted: string }
 export interface Token { token: string; expiresAt: number; slug: string; botUserId: number }
-export type Request = { type: 'ping' | 'list' } | { type: 'add'; agent: string; machine: string; name: string; manifest: ManifestResult } | { type: 'remove'; agent: string } | { type: 'token'; agent: string; repo: string };
+export type Request = { type: 'list' } | { type: 'add'; agent: string; machine: string; name: string; manifest: ManifestResult } | { type: 'remove'; agent: string } | { type: 'token'; agent: string; repo: string };
 export function validateRepo(repo: string): string {
   if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo) || repo.split('/').some(x => x === '.' || x === '..')) throw new Error('Expected GitHub repository owner/name');
   return repo.toLowerCase();
@@ -21,7 +19,8 @@ export function validateRepo(repo: string): string {
 function publicInfo({ agent, machine, name, appId, slug, clientId, permissions, installs }: Stored): AgentInfo {
   return { agent, machine, name, appId, slug, clientId, permissions, installs };
 }
-export class Signer {
+/** The badge store: each bot's GitHub App key, encrypted at rest, used in-process to mint short-lived tokens. */
+export class Store {
   private records: Stored[];
   private cache = new Map<string, Promise<Token>>();
   private file: string;
@@ -50,7 +49,6 @@ export class Signer {
   }
   async handle(request: Request): Promise<unknown> {
     switch (request.type) {
-      case 'ping': return true;
       case 'list': return Promise.all(this.records.map(async record => {
         const installs = await this.api.installations(appJwt(record.appId, this.decrypt(record), this.now()));
         return { ...publicInfo(record), installs };
@@ -62,7 +60,7 @@ export class Signer {
         // The naming rules hold here too, not only in the CLI, and the slug must be the one GitHub derives from the name.
         checkName(name);
         if (manifest.slug !== slugFor(name)) throw new Error('App slug does not match its name');
-        // Permissions are fixed by the role here, in the signer; a caller cannot ask for more.
+        // Permissions are fixed by the role here; a caller cannot ask for more.
         const permissions = { ...roleFor(agent).permissions };
         const record = { agent, machine, name, appId: manifest.appId, slug: manifest.slug, clientId: manifest.clientId, permissions, installs: [], encrypted: this.encrypt(manifest.pem) };
         this.save([...this.records, record]);
@@ -75,7 +73,7 @@ export class Signer {
         return true;
       }
       case 'token': return this.token(request.agent, validateRepo(request.repo));
-      default: throw new Error('Unknown signer request');
+      default: throw new Error('Unknown request');
     }
   }
   private async token(agent: string, repo: string): Promise<Token> {
@@ -108,51 +106,10 @@ export class Signer {
     return { token: response.token, expiresAt, slug: record.slug, botUserId };
   }
 }
-async function responseLine(signer: Signer, line: string): Promise<string> {
-  try { return JSON.stringify({ ok: true, result: await signer.handle(JSON.parse(line)) }); }
-  catch { return JSON.stringify({ ok: false, error: 'Signer request failed (check agent registration and installation access)' }); }
-}
-export async function serve(signer: Signer, socket: string, windows = process.platform === 'win32'): Promise<net.Server> {
-  const server = net.createServer(connection => {
-    connection.setEncoding('utf8');
-    connection.on('error', () => connection.destroy());
-    let input = '';
-    connection.on('data', async chunk => {
-      input += chunk;
-      if (input.length > 1024 * 1024) { connection.destroy(); return; }
-      const newline = input.indexOf('\n');
-      if (newline < 0) return;
-      connection.pause();
-      connection.end(await responseLine(signer, input.slice(0, newline)) + '\n');
-    });
-  });
-  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(socket, resolve); });
-  if (!windows) chmodSync(socket, 0o600);
-  return server;
-}
-export async function startSigner() {
-  const { data, run, socket } = locations();
-  for (const dir of [data, run]) { mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700); }
-  if (process.platform !== 'win32') {
-    // Recover the socket left behind by an unclean signer shutdown. Never
-    // replace a live listener or an unrelated filesystem entry.
-    try {
-      const previous = lstatSync(socket);
-      if (!previous.isSocket() || previous.uid !== process.getuid?.()) throw new Error('Invalid signer socket');
-      const listening = await new Promise<boolean>((resolve, reject) => {
-        const probe = net.createConnection(socket);
-        probe.once('connect', () => { probe.destroy(); resolve(true); });
-        probe.once('error', error => {
-          if (['ECONNREFUSED', 'ENOENT'].includes((error as NodeJS.ErrnoException).code ?? '')) resolve(false);
-          else reject(error);
-        });
-      });
-      if (listening) return;
-      if (lstatSync(socket).ino === previous.ino) unlinkSync(socket);
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
-  }
-  const key = signerKey(data, osKeychain(process.platform, data));
-  const signer = new Signer(data, key);
-  if (process.platform === 'win32') return serveWindowsPipe(socket, line => responseLine(signer, line));
-  return serve(signer, socket);
+/** Open this user's store: ~/.botbadge (0700), encryption key from the OS keychain (0600 file fallback). */
+export function openStore(): Store {
+  const { data } = locations();
+  mkdirSync(data, { recursive: true, mode: 0o700 });
+  chmodSync(data, 0o700);
+  return new Store(data, encryptionKey(data, osKeychain(process.platform, data)));
 }

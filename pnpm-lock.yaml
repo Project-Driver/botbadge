@@ -8,8 +8,6 @@ importers:
 
   .: {}
 
-  packages/app: {}
-
   packages/cli:
     devDependencies:
       '@types/node':
