@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { appJwt, github, type GitHubClient, type Permissions } from './github.js';
 import { checkName, role as roleFor, slugFor } from './naming.js';
@@ -11,7 +11,7 @@ import type { ManifestResult } from './manifest.js';
 export interface AgentInfo { agent: string; machine: string; name: string; appId: number; slug: string; clientId: string; permissions: Permissions; installs: number[] }
 interface Stored extends AgentInfo { encrypted: string }
 export interface Token { token: string; expiresAt: number; slug: string; botUserId: number }
-export type Request = { type: 'list' } | { type: 'add'; agent: string; machine: string; name: string; manifest: ManifestResult } | { type: 'remove'; agent: string } | { type: 'token'; agent: string; repo: string };
+export type Request = { type: 'list' | 'roles' } |{ type: 'add'; agent: string; machine: string; name: string; manifest: ManifestResult } | { type: 'remove'; agent: string } | { type: 'token'; agent: string; repo: string };
 export function validateRepo(repo: string): string {
   if (!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(repo) || repo.split('/').some(x => x === '.' || x === '..')) throw new Error('Expected GitHub repository owner/name');
   return repo.toLowerCase();
@@ -26,14 +26,32 @@ export class Store {
   private file: string;
   constructor(data: string, private key: Buffer, private api: GitHubClient = github, private now = Date.now) {
     this.file = path.join(data, 'agents.json');
-    try { this.records = JSON.parse(readFileSync(this.file, 'utf8')) as Stored[]; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; this.records = []; }
+    this.records = this.load();
   }
-  private save(records: Stored[]) {
-    const temp = `${this.file}.${randomBytes(8).toString('hex')}`;
-    writeFileSync(temp, JSON.stringify(records), { mode: 0o600, flag: 'wx' });
-    renameSync(temp, this.file);
-    this.records = records;
+  /** Always read the file fresh: several BotBadge processes (runs, git credential calls, setup) share it. */
+  private load(): Stored[] {
+    try { return JSON.parse(readFileSync(this.file, 'utf8')) as Stored[]; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; return []; }
+  }
+  /** Change the stored records under a lock, starting from what is on disk now (never from an old copy). */
+  private async change(update: (records: Stored[]) => Stored[]): Promise<void> {
+    const lock = `${this.file}.lock`;
+    for (let attempt = 0; ; attempt++) {
+      try { writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 }); break; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+        try { if (Date.now() - statSync(lock).mtimeMs > 30_000) { unlinkSync(lock); continue; } } catch { continue; }
+        if (attempt > 100) throw new Error('BotBadge store is busy; try again');
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+    }
+    try {
+      const records = update(this.load());
+      const temp = `${this.file}.${randomBytes(8).toString('hex')}`;
+      writeFileSync(temp, JSON.stringify(records), { mode: 0o600, flag: 'wx' });
+      renameSync(temp, this.file);
+      this.records = records;
+    } finally { try { unlinkSync(lock); } catch { /* already gone */ } }
   }
   private encrypt(pem: string) {
     const iv = randomBytes(12);
@@ -48,7 +66,9 @@ export class Store {
     return Buffer.concat([decipher.update(value.subarray(28)), decipher.final()]).toString('utf8');
   }
   async handle(request: Request): Promise<unknown> {
+    this.records = this.load(); // a removed role stops working at once, even inside a long run
     switch (request.type) {
+      case 'roles': return this.records.map(r => r.agent);
       case 'list': return Promise.all(this.records.map(async record => {
         const installs = await this.api.installations(appJwt(record.appId, this.decrypt(record), this.now()));
         return { ...publicInfo(record), installs };
@@ -63,12 +83,17 @@ export class Store {
         // Permissions are fixed by the role here; a caller cannot ask for more.
         const permissions = { ...roleFor(agent).permissions };
         const record = { agent, machine, name, appId: manifest.appId, slug: manifest.slug, clientId: manifest.clientId, permissions, installs: [], encrypted: this.encrypt(manifest.pem) };
-        this.save([...this.records, record]);
+        await this.change(records => {
+          if (records.some(r => r.agent === agent)) throw new Error('Agent already exists');
+          return [...records, record];
+        });
         return publicInfo(record);
       }
       case 'remove': {
-        if (!this.records.some(r => r.agent === request.agent)) throw new Error('Unknown agent');
-        this.save(this.records.filter(r => r.agent !== request.agent));
+        await this.change(records => {
+          if (!records.some(r => r.agent === request.agent)) throw new Error('Unknown agent');
+          return records.filter(r => r.agent !== request.agent);
+        });
         for (const key of this.cache.keys()) if (key.startsWith(`${request.agent}\0`)) this.cache.delete(key);
         return true;
       }
@@ -79,7 +104,8 @@ export class Store {
   private async token(agent: string, repo: string): Promise<Token> {
     const record = this.records.find(r => r.agent === agent);
     if (!record) throw new Error('Unknown agent');
-    const key = `${agent}\0${repo}`;
+    // Cached tokens belong to this exact registration: a removed or re-registered role never reuses an old token.
+    const key = `${agent}\0${repo}\0${record.appId}\0${record.encrypted.slice(0, 24)}`;
     const previous = this.cache.get(key);
     if (previous) {
       const token = await previous;
@@ -100,9 +126,8 @@ export class Store {
     const botUserId = await this.api.botUserId(record.slug, response.token);
     const expiresAt = Date.parse(response.expires_at);
     if (!response.token || !Number.isSafeInteger(botUserId) || botUserId <= 0 || !Number.isFinite(expiresAt) || expiresAt <= this.now() + 600_000) throw new Error('Invalid installation token response');
-    const current = this.records.find(r => r.agent === record.agent && r.encrypted === record.encrypted);
-    if (!current) throw new Error('Agent removed during mint');
-    if (!current.installs.includes(installation)) this.save(this.records.map(r => r === current ? { ...r, installs: [...r.installs, installation] } : r));
+    // Minting never writes the store (installs are read live by `list`), so runs and git calls cannot clobber it.
+    if (!this.load().some(r => r.agent === record.agent && r.encrypted === record.encrypted)) throw new Error('Agent removed during mint');
     return { token: response.token, expiresAt, slug: record.slug, botUserId };
   }
 }
@@ -111,5 +136,7 @@ export function openStore(): Store {
   const { data } = locations();
   mkdirSync(data, { recursive: true, mode: 0o700 });
   chmodSync(data, 0o700);
-  return new Store(data, encryptionKey(data, osKeychain(process.platform, data)));
+  // If bots are already saved, never make a new key: a passing secure-storage hiccup must not lock them out.
+  const saved = existsSync(path.join(data, 'agents.json'));
+  return new Store(data, encryptionKey(data, osKeychain(process.platform, data), console.error, saved));
 }

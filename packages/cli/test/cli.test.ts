@@ -20,7 +20,7 @@ const tokenRequest = { type: 'token', agent: 'software-engineer', repo: 'pd/rela
 const engineerAccess = { contents: 'write', pull_requests: 'write' };
 const fixtureToken: Token = { token: 'bot-token', expiresAt: Date.now() + 3600000, slug: registration.manifest.slug, botUserId: 456 };
 const temp = () => mkdtempSync(path.join(os.tmpdir(), 'botbadge-test-'));
-const client = (signer: Store): StoreClient => async <T>(request: Request) => await signer.handle(request) as T;
+const client = (store: Store): StoreClient => async <T>(request: Request) => await store.handle(request) as T;
 function mockApi(now: () => number, calls: unknown[][]): GitHubClient {
   return {
     async installations() { return [12]; },
@@ -61,29 +61,29 @@ test('roles get only the access their job needs; the reviewer cannot push', () =
 test('setup passes the role name and role access to the stub and stores result', async () => {
   const dir = temp();
   try {
-    const signer = new Store(dir, Buffer.alloc(32), mockApi(Date.now, []));
-    assert.equal(await main(['setup', '--roles', 'software-engineer', '--product', 'relay', '--org', 'pd', '--machine', 'Mammoth'], client(signer), async input => {
+    const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, []));
+    assert.equal(await main(['setup', '--roles', 'software-engineer', '--product', 'relay', '--org', 'pd', '--machine', 'Mammoth'], client(store), async input => {
       assert.deepEqual(input, { owner: 'pd', org: 'pd', name: registration.name, description: 'Software Engineer: writes code, pushes branches and opens pull requests', permissions: engineerAccess });
       return registration.manifest;
     }), 0);
-    const listed = (await signer.handle({ type: 'list' }) as {name: string; permissions: object}[])[0];
+    const listed = (await store.handle({ type: 'list' }) as {name: string; permissions: object}[])[0];
     assert.equal(listed.name, registration.name);
     assert.deepEqual(listed.permissions, engineerAccess);
-    await assert.rejects(main(['setup', '--roles', 'fixer', '--product', 'Relay', '--org', 'pd'], client(signer), async () => assert.fail('no app for an unknown role')), /Unknown role/);
+    await assert.rejects(main(['setup', '--roles', 'fixer', '--product', 'Relay', '--org', 'pd'], client(store), async () => assert.fail('no app for an unknown role')), /Unknown role/);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 test('every role: app created asking for its access, token minted with exactly that access', async () => {
   for (const [key, r] of Object.entries(ROLES)) {
     const dir = temp(); const calls: unknown[][] = [];
     try {
-      const signer = new Store(dir, Buffer.alloc(32), mockApi(Date.now, calls));
+      const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, calls));
       const name = appName('Relay', key);
       let asked: object | undefined;
-      assert.equal(await main(['setup', '--roles', key, '--product', 'Relay', '--org', 'pd', '--machine', 'mammoth'], client(signer), async input => {
+      assert.equal(await main(['setup', '--roles', key, '--product', 'Relay', '--org', 'pd', '--machine', 'mammoth'], client(store), async input => {
         asked = input.permissions; return { ...registration.manifest, slug: slugFor(name) };
       }), 0);
       assert.deepEqual(asked, r.permissions);
-      await signer.handle({ type: 'token', agent: key, repo: 'pd/relay' });
+      await store.handle({ type: 'token', agent: key, repo: 'pd/relay' });
       assert.deepEqual(calls.find(c => c[0] === 'token'), ['token', 12, 34, r.permissions]);
     } finally { rmSync(dir, {recursive: true, force: true}); }
   }
@@ -91,12 +91,12 @@ test('every role: app created asking for its access, token minted with exactly t
 test('store re-checks names and slugs, and ignores extra permission fields from callers', async () => {
   const dir = temp(); const calls: unknown[][] = [];
   try {
-    const signer = new Store(dir, Buffer.alloc(32), mockApi(Date.now, calls));
+    const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, calls));
     for (const [name, slug] of [['pd-codex-mammoth-bot', 'pd-codex-mammoth-bot'], ['Relay Review Bot', 'relay-review-bot'], ['Relay Code Reviewer', 'relay-software-engineer']]) {
-      await assert.rejects(signer.handle({ ...registration, agent: 'code-reviewer', name, manifest: { ...registration.manifest, slug } }), /capitalize|bot|slug/);
+      await assert.rejects(store.handle({ ...registration, agent: 'code-reviewer', name, manifest: { ...registration.manifest, slug } }), /capitalize|bot|slug/);
     }
-    await signer.handle({ ...registration, agent: 'code-reviewer', name: 'Relay Code Reviewer', manifest: { ...registration.manifest, slug: 'relay-code-reviewer' }, permissions: { contents: 'write', administration: 'write' } } as never);
-    await signer.handle({ type: 'token', agent: 'code-reviewer', repo: 'pd/relay', permissions: { contents: 'write' } } as never);
+    await store.handle({ ...registration, agent: 'code-reviewer', name: 'Relay Code Reviewer', manifest: { ...registration.manifest, slug: 'relay-code-reviewer' }, permissions: { contents: 'write', administration: 'write' } } as never);
+    await store.handle({ type: 'token', agent: 'code-reviewer', repo: 'pd/relay', permissions: { contents: 'write' } } as never);
     assert.deepEqual(calls.find(c => c[0] === 'token'), ['token', 12, 34, { contents: 'read', pull_requests: 'write' }]);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
@@ -135,15 +135,15 @@ test('refuses to run in a repo whose own config could carry a human credential',
 test('scope, cache and refresh at 50 minutes with fake clock', async () => {
   const dir = temp(); let time = Date.now(); const calls: unknown[][] = [];
   try {
-    const signer = new Store(dir, Buffer.alloc(32), mockApi(() => time, calls), () => time);
-    await signer.handle(registration);
-    const first = await signer.handle(tokenRequest) as Token;
+    const store = new Store(dir, Buffer.alloc(32), mockApi(() => time, calls), () => time);
+    await store.handle(registration);
+    const first = await store.handle(tokenRequest) as Token;
     assert.equal(first.botUserId, 456);
     assert.deepEqual(calls, [['installation','pd/relay'], ['repo','pd/relay',12], ['token',12,34,engineerAccess], ['user', registration.manifest.slug]]);
     time += 49 * 60000;
-    assert.deepEqual(await signer.handle(tokenRequest), first);
+    assert.deepEqual(await store.handle(tokenRequest), first);
     time += 60000;
-    const refreshed = await signer.handle(tokenRequest) as Token;
+    const refreshed = await store.handle(tokenRequest) as Token;
     assert.notEqual(refreshed.token, first.token);
     assert.equal(calls.filter(c => c[0] === 'token').length, 2);
   } finally { rmSync(dir, {recursive: true, force: true}); }
@@ -251,6 +251,39 @@ test('setup makes all three role bots in one go, and checks every name before an
     assert.deepEqual(made, ['Relay Software Engineer', 'Relay Code Reviewer', 'Relay Release Engineer']);
     await assert.rejects(main(['setup', '--product', 'Abcdefghijklmnopqr', '--org', 'pd'], client(store), async () => assert.fail('no GitHub step when a name is bad')), /34/);
     await assert.rejects(main(['setup', '--name', 'Relay Code Review', '--org', 'pd'], client(store), async () => assert.fail('one name for many bots')), /--roles <one role>/);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+test('setup: empty or repeated roles refuse; a re-run only makes the missing bots', async () => {
+  const dir = temp();
+  try {
+    const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, []));
+    const flow = async (input: { name: string }) => ({ ...registration.manifest, slug: slugFor(input.name) });
+    await assert.rejects(main(['setup', '--roles', ',', '--product', 'Relay', '--org', 'pd'], client(store), flow), /empty/);
+    await assert.rejects(main(['setup', '--roles', 'code-reviewer,code-reviewer', '--product', 'Relay', '--org', 'pd'], client(store), flow), /twice/);
+    await main(['setup', '--roles', 'code-reviewer', '--product', 'Relay', '--org', 'pd'], client(store), flow);
+    const made: string[] = [];
+    await main(['setup', '--product', 'Relay', '--org', 'pd'], client(store), async input => { made.push(input.name); return flow(input); });
+    assert.deepEqual(made, ['Relay Software Engineer', 'Relay Release Engineer']);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+test('two store copies never clobber each other; a removed role stops minting at once', async () => {
+  const dir = temp();
+  try {
+    const a = new Store(dir, Buffer.alloc(32), mockApi(Date.now, []));
+    const b = new Store(dir, Buffer.alloc(32), mockApi(Date.now, []));
+    await a.handle(registration);
+    await b.handle({ ...registration, agent: 'code-reviewer', name: 'Relay Code Reviewer', manifest: { ...registration.manifest, slug: 'relay-code-reviewer' } });
+    await a.handle(tokenRequest);
+    assert.deepEqual((await b.handle({ type: 'roles' }) as string[]).sort(), ['code-reviewer', 'software-engineer']);
+    await b.handle({ type: 'remove', agent: 'software-engineer' });
+    await assert.rejects(a.handle(tokenRequest), /Unknown agent/);
+    assert.deepEqual(await a.handle({ type: 'roles' }), ['code-reviewer']);
+  } finally { rmSync(dir,{recursive:true,force:true}); }
+});
+test('never makes a new key when bots are already saved', () => {
+  const dir = temp();
+  try {
+    assert.throws(() => encryptionKey(dir, { load: () => undefined, save: () => assert.fail('must not save') }, () => undefined, true), /refusing to make a new key/);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 test('Linux and Windows data folders', () => {
