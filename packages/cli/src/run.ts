@@ -50,11 +50,24 @@ export function botEnvironment(agent: string, repo: string, token: Token, dir: s
  * with a user/token embedded in it. Fail closed: the fix is to clean the repo config, never to run anyway.
  */
 export function assertNoRepoCredentials(cwd = process.cwd()): void {
-  const read = (args: string[]) => spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull } });
-  const headers = read(['config', '--local', '--get-regexp', '^http\\..*\\.extraheader$']);
-  if (headers.status === 0 && headers.stdout.trim()) throw new Error('Refusing to run: this repo sets an http.<url>.extraHeader (a credential could leak past the bot). Remove it from .git/config.');
-  const urls = read(['config', '--local', '--get-regexp', '^(remote\\..*\\.(push)?url|url\\..*\\.insteadof)$']);
-  if (urls.status === 0 && /:\/\/[^/\s]*@/.test(urls.stdout.replace(/ssh:\/\/git@/gi, ''))) throw new Error('Refusing to run: a remote URL in this repo has a user or token embedded in it. Use a plain https://github.com/owner/name URL.');
+  // Read only the repo's own config (local, worktree and anything it includes): no inherited GIT_* overrides,
+  // no system or global file. Any git failure other than "no match" refuses (fail closed).
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) if (!/^GIT_/i.test(key)) env[key] = value;
+  Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull });
+  const git = (args: string[]) => spawnSync('git', args, { cwd, encoding: 'utf8', env });
+  const inRepo = git(['rev-parse', '--git-dir']);
+  if (inRepo.error) throw new Error('Refusing to run: could not run git to check this folder');
+  if (inRepo.status !== 0) return; // not a git repo: no repo config to check
+  const read = (pattern: string) => {
+    const result = git(['config', '--includes', '--get-regexp', pattern]);
+    if (result.status === 0) return result.stdout;
+    if (result.status === 1) return '';
+    throw new Error('Refusing to run: could not read this repo\'s git config');
+  };
+  if (read('^http\\..*\\.extraheader$').trim()) throw new Error('Refusing to run: this repo sets an http.<url>.extraHeader (a credential could leak past the bot). Remove it from the repo\'s git config.');
+  const urls = read('^(remote\\..*\\.(push)?url|url\\..*\\.(push)?insteadof)$');
+  if (/:\/\/[^/\s]*@/.test(urls.replace(/ssh:\/\/git@/gi, ''))) throw new Error('Refusing to run: a remote URL in this repo has a user or token embedded in it. Use a plain https://github.com/owner/name URL.');
 }
 export async function runBot(agent: string, repo: string, command: string[], ask: SignerClient, spawnChild = spawn, cwd = process.cwd()): Promise<number> {
   if (!command.length) throw new Error('Expected a command after --');
@@ -63,7 +76,7 @@ export async function runBot(agent: string, repo: string, command: string[], ask
   const dir = mkdtempSync(path.join(os.tmpdir(), 'botplate-'));
   try {
     const env = botEnvironment(agent, repo, token, dir);
-    const child = spawnChild(command[0], command.slice(1), { env, stdio: 'inherit' });
+    const child = spawnChild(command[0], command.slice(1), { env, stdio: 'inherit', cwd });
     const refresh = setInterval(() => { void ask<Token>({ type: 'token', agent, repo }).catch(() => { console.error('Bot token refresh failed'); child.kill(); }); }, 50 * 60_000);
     const forward = (signal: NodeJS.Signals) => child.kill(signal);
     const onInt = () => forward('SIGINT');

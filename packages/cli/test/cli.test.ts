@@ -113,7 +113,20 @@ test('refuses to run in a repo whose own config could carry a human credential',
     git(['remote', 'add', 'origin', 'https://human:ghp_secret@github.com/pd/relay.git']);
     await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], ask, never, dir), /embedded/);
     git(['remote', 'set-url', 'origin', 'git@github.com:pd/relay.git']);
-    assert.equal(await runBot('software-engineer', 'pd/relay', [process.execPath, '-e', 'process.exit(5)'], ask, undefined, dir), 5);
+    git(['config', 'url.https://human:ghp_secret@github.com/.pushInsteadOf', 'https://github.com/']);
+    await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], ask, never, dir), /embedded/);
+    git(['config', '--remove-section', 'url.https://human:ghp_secret@github.com/']);
+    // A header hidden in an included file is caught too, and inherited GIT_CONFIG_* cannot blind the check.
+    writeFileSync(path.join(dir, 'extra.inc'), '[http "https://github.com/"]\n\textraHeader = AUTHORIZATION: basic human\n');
+    git(['config', 'include.path', path.join(dir, 'extra.inc')]);
+    const saved = { ...process.env };
+    Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'include.path', GIT_CONFIG_VALUE_0: '' });
+    try { await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], ask, never, dir), /extraHeader/); }
+    finally { for (const k of ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0']) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
+    git(['config', '--unset', 'include.path']);
+    // The command runs in the folder that was checked.
+    const code = await runBot('software-engineer', 'pd/relay', [process.execPath, '-e', `process.exit(require('node:fs').realpathSync(process.cwd()) === require('node:fs').realpathSync(${JSON.stringify(dir)}) ? 5 : 1)`], ask, undefined, dir);
+    assert.equal(code, 5);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 test('scope, cache and refresh at 50 minutes with fake clock', async () => {
