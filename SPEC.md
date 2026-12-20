@@ -30,6 +30,14 @@ an engineering firm."
 - Which engine and machine did the work is not in the name (it changes); planned: a commit trailer line.
 - `botbadge list` and `botbadge doctor` print the name next to role, machine, app id, access and installs.
 
+## Free for everyone (Omar, Dec 20 2026, must-have)
+"i want this to be usable by everyone...so i dont want it to be where they can only do it with github actions becasue
+that costs people money"
+- The default path is local and costs $0: a free GitHub account plus the user's own computer. GitHub Apps and
+  installation tokens are free; the signer runs on the user's machine; we host nothing and hold no keys.
+- GitHub Actions (or any keyless mode that depends on it) is only an optional extra, never required or the default.
+- GitHub only for v1 (no GitLab/Bitbucket).
+
 ## Layout
 Monorepo, pnpm workspaces. Node 20+, TypeScript, near-zero runtime deps (Node built-ins only at runtime; dev deps
 such as typescript and a test runner are fine), MIT.
