@@ -1,7 +1,6 @@
 import { sign } from 'node:crypto';
 
 export type Permissions = Record<string, 'read' | 'write'>;
-export const minimumPermissions: Permissions = { contents: 'write', pull_requests: 'write' };
 export interface InstallationToken { token: string; expires_at: string }
 export interface GitHubClient {
   installations(jwt: string): Promise<number[]>;
