@@ -124,6 +124,9 @@ test('refuses to run in a repo whose own config could carry a human credential',
     try { await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], ask, never, dir), /extraHeader/); }
     finally { for (const k of ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0']) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
     git(['config', '--unset', 'include.path']);
+    // The child cannot be pointed at a different, unchecked repo through GIT_DIR and friends.
+    const env = botEnvironment('software-engineer', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'envtmp-')), { ...process.env, GIT_DIR: '/elsewhere/.git', GIT_WORK_TREE: '/elsewhere', GIT_COMMON_DIR: '/elsewhere/.git' });
+    for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR']) assert.equal(env[k], undefined);
     // The command runs in the folder that was checked.
     const code = await runBot('software-engineer', 'pd/relay', [process.execPath, '-e', `process.exit(require('node:fs').realpathSync(process.cwd()) === require('node:fs').realpathSync(${JSON.stringify(dir)}) ? 5 : 1)`], ask, undefined, dir);
     assert.equal(code, 5);
