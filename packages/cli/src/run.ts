@@ -54,12 +54,12 @@ export function assertNoRepoCredentials(cwd = process.cwd()): void {
   // no system or global file. Any git failure other than "no match" refuses (fail closed).
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) if (!/^GIT_/i.test(key)) env[key] = value;
-  Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull });
+  Object.assign(env, { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull, LC_ALL: 'C', LANGUAGE: 'C' });
   const git = (args: string[]) => spawnSync('git', args, { cwd, encoding: 'utf8', env });
   const inRepo = git(['rev-parse', '--git-dir']);
   if (inRepo.error) throw new Error('Refusing to run: could not run git to check this folder');
   if (inRepo.status !== 0) {
-    if (/not a git repository/i.test(inRepo.stderr)) return; // confirmed not a repo: no repo config to check
+    if (inRepo.status === 128 && /^fatal: not a git repository\b/m.test(inRepo.stderr)) return; // confirmed not a repo: no repo config to check
     throw new Error('Refusing to run: could not check this folder\'s git repo');
   }
   const read = (pattern: string) => {
