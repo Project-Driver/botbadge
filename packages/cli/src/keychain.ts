@@ -37,7 +37,7 @@ export function osKeychain(platform = process.platform, data: string): Keychain 
     },
   };
 }
-export function encryptionKey(data: string, keychain: Keychain, warn = console.error): Buffer {
+export function encryptionKey(data: string, keychain: Keychain, warn = console.error, mustExist = false): Buffer {
   const file = path.join(data, 'key');
   try {
     const key = readFileSync(file);
@@ -48,10 +48,12 @@ export function encryptionKey(data: string, keychain: Keychain, warn = console.e
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   const existing = keychain.load();
   if (existing) return existing;
+  if (mustExist) throw new Error('BotBadge cannot read its key from secure storage, and bots are already saved; refusing to make a new key. Unlock the keychain and try again.');
   const key = randomBytes(32);
   if (!keychain.save(key)) {
-    writeFileSync(file, key, { mode: 0o600, flag: 'wx' });
+    writeFileSync(file, key, { mode: 0o600, flag: 'wx' }); // 'wx': a second setup racing this one fails instead of overwriting
     warn('Warning: OS keychain unavailable; BotBadge uses a 0600 key file');
   }
-  return key;
+  // Re-read what was actually saved, so two first-time setups racing each other end up on the same key.
+  return keychain.load() ?? readFileSync(file);
 }

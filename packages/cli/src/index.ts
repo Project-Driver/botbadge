@@ -50,15 +50,21 @@ export async function main(args: string[], ask: StoreClient = localStore, manife
     const opts = options(rest, ['--product', '--machine', '--org', '--roles', '--name']);
     const roles = (opts['--roles'] ?? Object.keys(ROLES).join(',')).split(',').map(r => r.trim()).filter(Boolean);
     roles.forEach(role);
+    if (!roles.length) throw new Error(`--roles is empty. Roles: ${Object.keys(ROLES).join(', ')}`);
+    if (new Set(roles).size !== roles.length) throw new Error('--roles lists a role twice');
     if (opts['--name'] && roles.length !== 1) throw new Error('--name names one bot; use it with --roles <one role>');
     const machine = normalize(opts['--machine'] ?? os.hostname().split('.')[0]);
     const namespace = opts['--org'] ?? owner();
     const product = opts['--name'] ? '' : (opts['--product'] ?? productName());
-    const names = roles.map(key => appName(product, key, opts['--name'])); // check every name before any GitHub step
-    for (const [i, key] of roles.entries()) {
+    const names = new Map(roles.map(key => [key, appName(product, key, opts['--name'])])); // check every name before any GitHub step
+    // Re-running setup after a partial run only makes the bots that are still missing.
+    const existing = new Set(await ask<string[]>({ type: 'roles' }));
+    for (const key of roles) {
+      if (existing.has(key)) { console.log(`${key}: already set up (botbadge remove ${key} to redo it)`); continue; }
       const r = role(key);
-      const manifest = await manifestFlow({ owner: namespace, org: opts['--org'], name: names[i], description: `${r.title}: ${r.does}`, permissions: { ...r.permissions } });
-      printAgent(await ask<AgentInfo>({ type: 'add', agent: key, machine, name: names[i], manifest }));
+      const name = names.get(key)!;
+      const manifest = await manifestFlow({ owner: namespace, org: opts['--org'], name, description: `${r.title}: ${r.does}`, permissions: { ...r.permissions } });
+      printAgent(await ask<AgentInfo>({ type: 'add', agent: key, machine, name, manifest }));
     }
     return 0;
   }
