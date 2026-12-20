@@ -44,8 +44,21 @@ export function botEnvironment(agent: string, repo: string, token: Token, dir: s
   Object.assign(env, { GIT_CONFIG_COUNT: String(settings.length), GH_TOKEN: token.token, GITHUB_TOKEN: token.token, GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', GIT_SSH_COMMAND: 'false', GIT_TERMINAL_PROMPT: '0', GH_CONFIG_DIR: gh, GH_PROMPT_DISABLED: '1', BOTPLATE_AGENT: agent, BOTPLATE_REPO: repo, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email });
   return env;
 }
-export async function runBot(agent: string, repo: string, command: string[], ask: SignerClient, spawnChild = spawn): Promise<number> {
+/**
+ * Refuse to run where the repo's own git config could still carry a human credential past the isolation:
+ * URL-specific auth headers (http.<url>.extraHeader survives a plain http.extraHeader reset) or a remote URL
+ * with a user/token embedded in it. Fail closed: the fix is to clean the repo config, never to run anyway.
+ */
+export function assertNoRepoCredentials(cwd = process.cwd()): void {
+  const read = (args: string[]) => spawnSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull } });
+  const headers = read(['config', '--local', '--get-regexp', '^http\\..*\\.extraheader$']);
+  if (headers.status === 0 && headers.stdout.trim()) throw new Error('Refusing to run: this repo sets an http.<url>.extraHeader (a credential could leak past the bot). Remove it from .git/config.');
+  const urls = read(['config', '--local', '--get-regexp', '^(remote\\..*\\.(push)?url|url\\..*\\.insteadof)$']);
+  if (urls.status === 0 && /:\/\/[^/\s]*@/.test(urls.stdout.replace(/ssh:\/\/git@/gi, ''))) throw new Error('Refusing to run: a remote URL in this repo has a user or token embedded in it. Use a plain https://github.com/owner/name URL.');
+}
+export async function runBot(agent: string, repo: string, command: string[], ask: SignerClient, spawnChild = spawn, cwd = process.cwd()): Promise<number> {
   if (!command.length) throw new Error('Expected a command after --');
+  assertNoRepoCredentials(cwd);
   const token = await ask<Token>({ type: 'token', agent, repo });
   const dir = mkdtempSync(path.join(os.tmpdir(), 'botplate-'));
   try {
