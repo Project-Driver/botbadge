@@ -1,5 +1,5 @@
 {
-  "name": "@botplate/cli",
+  "name": "@botbadge/cli",
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "bin": {
-    "botplate": "dist/index.js"
+    "botbadge": "dist/index.js"
   },
   "scripts": {
     "build": "tsc && node -e \"require('node:fs').chmodSync('dist/index.js', 0o755)\"",

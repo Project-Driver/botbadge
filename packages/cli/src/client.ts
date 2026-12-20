@@ -38,5 +38,5 @@ export const askSigner: SignerClient = async <T>(request: Request): Promise<T> =
     try { return await connect<T>(socket, request); }
     catch (error) { if (!['ENOENT', 'ECONNREFUSED'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }
   }
-  throw new Error('Could not start botplate signer');
+  throw new Error('Could not start botbadge signer');
 };

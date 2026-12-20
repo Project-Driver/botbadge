@@ -1,8 +1,8 @@
 {
-  "name": "botplate",
+  "name": "botbadge",
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
   "engines": { "node": ">=20" },
-  "scripts": { "build": "pnpm --filter @botplate/cli build", "test": "pnpm --filter @botplate/cli test" }
+  "scripts": { "build": "pnpm --filter @botbadge/cli build", "test": "pnpm --filter @botbadge/cli test" }
 }
