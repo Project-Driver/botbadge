@@ -27,13 +27,13 @@ function config(): { owner?: string; product?: string } {
   try { return JSON.parse(readFileSync(path.join(locations().data, 'config.json'), 'utf8')); } catch { return {}; }
 }
 function owner() {
-  const value = process.env.BOTPLATE_OWNER ?? config().owner;
-  if (!value) throw new Error('Configure owner with BOTPLATE_OWNER or ~/.botplate/config.json, or use --org');
+  const value = process.env.BOTBADGE_OWNER ?? config().owner;
+  if (!value) throw new Error('Configure owner with BOTBADGE_OWNER or ~/.botbadge/config.json, or use --org');
   return value;
 }
 function productName() {
-  const value = process.env.BOTPLATE_PRODUCT ?? config().product;
-  if (!value) throw new Error('Name the product the bot works on with --product (e.g. --product Relay), BOTPLATE_PRODUCT or ~/.botplate/config.json');
+  const value = process.env.BOTBADGE_PRODUCT ?? config().product;
+  if (!value) throw new Error('Name the product the bot works on with --product (e.g. --product Relay), BOTBADGE_PRODUCT or ~/.botbadge/config.json');
   return value;
 }
 export async function main(args: string[], ask: SignerClient = askSigner, manifestFlow = runManifestFlow): Promise<number> {
@@ -58,7 +58,7 @@ export async function main(args: string[], ask: SignerClient = askSigner, manife
   }
   if (command === 'run') {
     const boundary = rest.indexOf('--');
-    if (boundary < 1 || rest[0].startsWith('--')) throw new Error('Usage: botplate run <role> [--repo owner/name] -- <cmd...>');
+    if (boundary < 1 || rest[0].startsWith('--')) throw new Error('Usage: botbadge run <role> [--repo owner/name] -- <cmd...>');
     const opts = options(rest.slice(1, boundary), ['--repo']);
     return runBot(rest[0], resolveRepo(opts['--repo']), rest.slice(boundary + 1), ask);
   }
@@ -76,13 +76,13 @@ export async function main(args: string[], ask: SignerClient = askSigner, manife
     if (!agents.length) { console.log('FAIL no registered roles'); return 1; }
     let failed = false;
     for (const agent of agents) {
-      const dir = mkdtempSync(path.join(os.tmpdir(), 'botplate-doctor-'));
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'botbadge-doctor-'));
       try {
         const token = await ask<Token>({ type: 'token', agent: agent.agent, repo });
         console.log(`PASS ${agent.name} test token`);
         const env = botEnvironment(agent.agent, repo, token, dir);
         const check = spawnSync('git', ['credential', 'fill'], { env, input: 'protocol=https\nhost=evil.invalid\n\n', encoding: 'utf8' });
-        const ssh = spawnSync('git', ['ls-remote', 'ssh://git@127.0.0.1/botplate-doctor'], { env, encoding: 'utf8', timeout: 5000 });
+        const ssh = spawnSync('git', ['ls-remote', 'ssh://git@127.0.0.1/botbadge-doctor'], { env, encoding: 'utf8', timeout: 5000 });
         if (check.status === 0 || check.stdout.includes('password=') || ssh.status === 0 || env.SSH_AUTH_SOCK || env.GH_ENTERPRISE_TOKEN || env.GITHUB_ENTERPRISE_TOKEN) throw new Error('Credential isolation check failed');
         console.log(`PASS ${agent.name} blocked foreign credential and SSH access`);
       } catch { failed = true; console.log(`FAIL ${agent.name} token or credential isolation check`); }
@@ -91,15 +91,15 @@ export async function main(args: string[], ask: SignerClient = askSigner, manife
     return failed ? 1 : 0;
   }
   console.log([
-    'Usage: botplate new <role> [--product P] [--org ORG] [--name "Display Name"] [--machine M]',
-    '       botplate run <role> [--repo owner/name] -- <cmd...>',
-    '       botplate credential | doctor [--repo owner/name] | list | remove <role> | signer',
+    'Usage: botbadge new <role> [--product P] [--org ORG] [--name "Display Name"] [--machine M]',
+    '       botbadge run <role> [--repo owner/name] -- <cmd...>',
+    '       botbadge credential | doctor [--repo owner/name] | list | remove <role> | signer',
     'Roles:',
     ...Object.entries(ROLES).map(([key, r]) => `  ${key.padEnd(18)} "<Product> ${r.title}": ${r.does}`),
-    'Configure owner and product with BOTPLATE_OWNER / BOTPLATE_PRODUCT or ~/.botplate/config.json.',
+    'Configure owner and product with BOTBADGE_OWNER / BOTBADGE_PRODUCT or ~/.botbadge/config.json.',
   ].join('\n'));
   return command === '--help' || command === undefined ? 0 : 1;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
-  main(process.argv.slice(2)).then(code => { process.exitCode = code; }).catch(error => { console.error(`botplate: ${error.message}`); process.exitCode = 1; });
+  main(process.argv.slice(2)).then(code => { process.exitCode = code; }).catch(error => { console.error(`botbadge: ${error.message}`); process.exitCode = 1; });
 }

@@ -1,4 +1,4 @@
-# Botplate v1 spec
+# BotBadge v1 spec
 
 Private trial (Omar okayed Dec 20 2026: "Build it, try it on Relay"). Nothing public: no npm publish, no public repo,
 no Marketplace listing, no GitHub App created by code here (Omar clicks Create himself later). No git remote yet.
@@ -6,7 +6,7 @@ no Marketplace listing, no GitHub App created by code here (Omar clicks Create h
 ## What it is
 Give each job in an AI engineering setup (writing code, reviewing, releasing) its own GitHub App identity, so
 commits, pushes and PRs show which job did them, each job has only the access it needs, and an agent can never fall
-back to the human's GitHub credentials. Botplate does not route work; the caller's dispatcher decides who does what.
+back to the human's GitHub credentials. BotBadge does not route work; the caller's dispatcher decides who does what.
 
 ## Bot names (Omar, Dec 20 2026, must-haves)
 "Name the bots something that is a plainspoken description of a bot so we know what is what when we're
@@ -28,29 +28,29 @@ an engineering firm."
 - Role access is fixed in code and sent by the signer; callers cannot ask for more. The manifest flow creates each
   app asking for exactly its role's access.
 - Which engine and machine did the work is not in the name (it changes); planned: a commit trailer line.
-- `botplate list` and `botplate doctor` print the name next to role, machine, app id, access and installs.
+- `botbadge list` and `botbadge doctor` print the name next to role, machine, app id, access and installs.
 
 ## Layout
 Monorepo, pnpm workspaces. Node 20+, TypeScript, near-zero runtime deps (Node built-ins only at runtime; dev deps
 such as typescript and a test runner are fine), MIT.
-- `packages/cli`: the `botplate` bin (Codex builds this, with tests).
+- `packages/cli`: the `botbadge` bin (Codex builds this, with tests).
 - `packages/onboard`: manifest flow (Claude builds later; empty stub now).
 - `packages/app`: Cloudflare Worker PR checks (Claude builds later; empty stub now).
 - `action/`, `docs/`: empty for now.
 
 ## Commands
-- `botplate new <role> [--product P] [--org ORG] [--name "Display Name"] [--machine M]`: calls packages/onboard
+- `botbadge new <role> [--product P] [--org ORG] [--name "Display Name"] [--machine M]`: calls packages/onboard
   through an interface the CLI defines and stubs: `runManifestFlow({owner, org, name, description, permissions}) ->
-  {appId, slug, pem, clientId}`. Default name as above (product from --product, BOTPLATE_PRODUCT or config; owner =
+  {appId, slug, pem, clientId}`. Default name as above (product from --product, BOTBADGE_PRODUCT or config; owner =
   org if given, else the configured owner; machine, recorded for `list`, defaults to the short hostname). Stores the
   result in the signer.
-- `botplate run <role> [--repo owner/name] -- <cmd...>`: resolve the repo from the git remote if not given; ask the
+- `botbadge run <role> [--repo owner/name] -- <cmd...>`: resolve the repo from the git remote if not given; ask the
   signer for an installation token restricted to that repo id (`repository_ids`) and the role's access; spawn cmd
   with:
   - `GH_TOKEN` and `GITHUB_TOKEN` = the bot token
   - `GIT_CONFIG_GLOBAL` = a temp config with `user.name <slug>[bot]`, `user.email
     <botUserId>+<slug>[bot]@users.noreply.github.com` (bot USER id from `GET /users/<slug>[bot]`, NOT the app id),
-    `credential.helper` reset (empty entry) then only `botplate credential`, and ssh remotes rewritten to https via
+    `credential.helper` reset (empty entry) then only `botbadge credential`, and ssh remotes rewritten to https via
     `url.https://github.com/.insteadOf` for `git@github.com:` and `ssh://git@github.com/`
   - `GIT_CONFIG_NOSYSTEM=1`; `SSH_AUTH_SOCK` unset; `GIT_SSH_COMMAND=false`; `GH_CONFIG_DIR` = an empty temp dir
   - any inherited `GH_TOKEN`, `GITHUB_TOKEN`, `GH_ENTERPRISE_TOKEN`, `GITHUB_ENTERPRISE_TOKEN` from the human are
@@ -59,17 +59,17 @@ such as typescript and a test runner are fine), MIT.
   - temp dirs cleaned up on exit; child exit code passed through
   FAIL CLOSED: if a bot token can't be minted, exit non-zero with a clear message; never fall back to the human's gh,
   ssh, helpers or env tokens.
-- `botplate credential [get|store|erase]`: git credential helper. `get` answers only for host `github.com` over https
+- `botbadge credential [get|store|erase]`: git credential helper. `get` answers only for host `github.com` over https
   (username `x-access-token`, password = current bot token); any other host or protocol gets nothing and a non-zero
   exit. `store`/`erase` are no-ops.
-- `botplate doctor`: lists agents/apps/installs, mints a test token, proves fail-closed (runs `git ls-remote` style
+- `botbadge doctor`: lists agents/apps/installs, mints a test token, proves fail-closed (runs `git ls-remote` style
   checks with the bot env and confirms no human credential is reachable), prints PASS/FAIL lines.
-- `botplate list` and `botplate remove <agent>`.
+- `botbadge list` and `botbadge remove <agent>`.
 
 ## Signer (core design)
-- A separate per-user process, `botplate signer`, started on demand by the CLI if not running.
-- Listens on a unix socket (Linux/macOS, mode 0600 in a 0700 dir under `$XDG_RUNTIME_DIR` or `~/.botplate/run`) or a
-  Windows named pipe (`\\.\pipe\botplate-<user>`) restricted to the current user.
+- A separate per-user process, `botbadge signer`, started on demand by the CLI if not running.
+- Listens on a unix socket (Linux/macOS, mode 0600 in a 0700 dir under `$XDG_RUNTIME_DIR` or `~/.botbadge/run`) or a
+  Windows named pipe (`\\.\pipe\botbadge-<user>`) restricted to the current user.
 - Holds PEMs encrypted at rest (AES-256-GCM) with a key from the OS keychain: macOS Keychain (`security`), Windows
   DPAPI (PowerShell `ProtectedData`), Linux libsecret (`secret-tool`); fallback a 0600 key file with a printed warning.
   Keychain access goes through one small interface so tests can mock it.

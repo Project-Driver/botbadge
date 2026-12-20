@@ -13,8 +13,8 @@ export function osKeychain(platform = process.platform, data: string): Keychain 
   return {
     load() {
       let value: string | undefined;
-      if (platform === 'darwin') value = run('security', ['find-generic-password', '-s', 'botplate', '-a', 'signer', '-w']);
-      else if (platform === 'linux') value = run('secret-tool', ['lookup', 'service', 'botplate', 'account', 'signer']);
+      if (platform === 'darwin') value = run('security', ['find-generic-password', '-s', 'botbadge', '-a', 'signer', '-w']);
+      else if (platform === 'linux') value = run('secret-tool', ['lookup', 'service', 'botbadge', 'account', 'signer']);
       else if (platform === 'win32') {
         let protectedKey: string;
         try { protectedKey = readFileSync(dpapiFile, 'utf8'); } catch { return undefined; }
@@ -27,8 +27,8 @@ export function osKeychain(platform = process.platform, data: string): Keychain 
     },
     save(key) {
       const value = key.toString('base64');
-      if (platform === 'darwin') return run('security', ['add-generic-password', '-s', 'botplate', '-a', 'signer', '-w', value, '-U']) !== undefined;
-      if (platform === 'linux') return run('secret-tool', ['store', '--label=Botplate signer', 'service', 'botplate', 'account', 'signer'], value) !== undefined;
+      if (platform === 'darwin') return run('security', ['add-generic-password', '-s', 'botbadge', '-a', 'signer', '-w', value, '-U']) !== undefined;
+      if (platform === 'linux') return run('secret-tool', ['store', '--label=BotBadge signer', 'service', 'botbadge', 'account', 'signer'], value) !== undefined;
       if (platform === 'win32') {
         const encrypted = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Add-Type -AssemblyName System.Security; [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect([Convert]::FromBase64String([Console]::ReadLine()), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser))'], value + '\n');
         if (encrypted) { writeFileSync(dpapiFile, encrypted, { mode: 0o600 }); return true; }

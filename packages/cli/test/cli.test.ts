@@ -19,7 +19,7 @@ const registration = { type: 'add', agent: 'software-engineer', machine: 'mammot
 const tokenRequest = { type: 'token', agent: 'software-engineer', repo: 'pd/relay' } as const;
 const engineerAccess = { contents: 'write', pull_requests: 'write' };
 const fixtureToken: Token = { token: 'bot-token', expiresAt: Date.now() + 3600000, slug: registration.manifest.slug, botUserId: 456 };
-const temp = () => mkdtempSync(path.join(os.tmpdir(), 'botplate-test-'));
+const temp = () => mkdtempSync(path.join(os.tmpdir(), 'botbadge-test-'));
 const client = (signer: Signer): SignerClient => async <T>(request: Request) => await signer.handle(request) as T;
 function mockApi(now: () => number, calls: unknown[][]): GitHubClient {
   return {
@@ -221,7 +221,7 @@ test('child receives bot token and exit code passes through', async () => {
 });
 test('credential helper checks exact host and protocol, store and erase are no-ops', async () => {
   let calls = 0; const ask: SignerClient = async <T>() => { calls++; return fixtureToken as T; };
-  const env = { BOTPLATE_AGENT:'software-engineer', BOTPLATE_REPO:'pd/relay' };
+  const env = { BOTBADGE_AGENT:'software-engineer', BOTBADGE_REPO:'pd/relay' };
   assert.equal(await credential('get','protocol=https\nhost=github.com\n\n',env,ask),'username=x-access-token\npassword=bot-token\n\n');
   for (const [protocol,host] of [['https','gist.github.com'],['https','evil.com'],['http','github.com']]) await assert.rejects(credential('get',`protocol=${protocol}\nhost=${host}\n`,env,ask), /refused/);
   for (const action of ['store','erase']) assert.equal(await credential(action,'',env,ask),'');
@@ -243,9 +243,9 @@ test('signer socket, every request excludes PEM, encrypted storage and remove', 
   } finally { await new Promise<void>(resolve => server.close(() => resolve())); rmSync(dir,{recursive:true,force:true}); }
 });
 test('Linux and Windows paths and pipe name', () => {
-  assert.deepEqual(locations('linux', {XDG_RUNTIME_DIR:'/run/user/1000'}, '/home/omar','omar'), {data:'/home/omar/.botplate',run:'/run/user/1000/botplate',socket:'/run/user/1000/botplate/signer.sock'});
-  assert.equal(locations('linux', {}, '/home/omar','omar').socket,'/home/omar/.botplate/run/signer.sock');
-  assert.deepEqual(locations('win32',{},'C:\\Users\\Omar','omar'),{data:'C:\\Users\\Omar\\.botplate',run:'C:\\Users\\Omar\\.botplate\\run',socket:'\\\\.\\pipe\\botplate-omar'});
+  assert.deepEqual(locations('linux', {XDG_RUNTIME_DIR:'/run/user/1000'}, '/home/omar','omar'), {data:'/home/omar/.botbadge',run:'/run/user/1000/botbadge',socket:'/run/user/1000/botbadge/signer.sock'});
+  assert.equal(locations('linux', {}, '/home/omar','omar').socket,'/home/omar/.botbadge/run/signer.sock');
+  assert.deepEqual(locations('win32',{},'C:\\Users\\Omar','omar'),{data:'C:\\Users\\Omar\\.botbadge',run:'C:\\Users\\Omar\\.botbadge\\run',socket:'\\\\.\\pipe\\botbadge-omar'});
 });
 test('keychain interface and fallback key file warning and permissions', () => {
   const dir = temp(); const warnings: string[] = []; const warn = (value:string) => warnings.push(value);

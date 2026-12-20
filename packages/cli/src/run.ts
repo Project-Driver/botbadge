@@ -41,7 +41,7 @@ export function botEnvironment(agent: string, repo: string, token: Token, dir: s
   }
   // Command-scope settings also override credential helpers and identities in repo-local config.
   settings.forEach(([key, value], index) => { env[`GIT_CONFIG_KEY_${index}`] = key; env[`GIT_CONFIG_VALUE_${index}`] = value; });
-  Object.assign(env, { GIT_CONFIG_COUNT: String(settings.length), GH_TOKEN: token.token, GITHUB_TOKEN: token.token, GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', GIT_SSH_COMMAND: 'false', GIT_TERMINAL_PROMPT: '0', GH_CONFIG_DIR: gh, GH_PROMPT_DISABLED: '1', BOTPLATE_AGENT: agent, BOTPLATE_REPO: repo, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email });
+  Object.assign(env, { GIT_CONFIG_COUNT: String(settings.length), GH_TOKEN: token.token, GITHUB_TOKEN: token.token, GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', GIT_SSH_COMMAND: 'false', GIT_TERMINAL_PROMPT: '0', GH_CONFIG_DIR: gh, GH_PROMPT_DISABLED: '1', BOTBADGE_AGENT: agent, BOTBADGE_REPO: repo, GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email });
   return env;
 }
 /**
@@ -77,7 +77,7 @@ export async function runBot(agent: string, repo: string, command: string[], ask
   if (!command.length) throw new Error('Expected a command after --');
   assertNoRepoCredentials(cwd);
   const token = await ask<Token>({ type: 'token', agent, repo });
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'botplate-'));
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'botbadge-'));
   try {
     const env = botEnvironment(agent, repo, token, dir);
     const child = spawnChild(command[0], command.slice(1), { env, stdio: 'inherit', cwd });
@@ -98,7 +98,7 @@ export async function credential(action: string, input: string, env: NodeJS.Proc
   if (action === 'store' || action === 'erase') return '';
   if (action !== 'get') throw new Error('Unknown credential operation');
   const fields = new Map(input.split(/\r?\n/).filter(line => line.includes('=')).map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
-  if (fields.get('protocol') !== 'https' || fields.get('host') !== 'github.com' || !env.BOTPLATE_AGENT || !env.BOTPLATE_REPO) throw new Error('Credential request refused');
-  const token = await ask<Token>({ type: 'token', agent: env.BOTPLATE_AGENT, repo: env.BOTPLATE_REPO });
+  if (fields.get('protocol') !== 'https' || fields.get('host') !== 'github.com' || !env.BOTBADGE_AGENT || !env.BOTBADGE_REPO) throw new Error('Credential request refused');
+  const token = await ask<Token>({ type: 'token', agent: env.BOTBADGE_AGENT, repo: env.BOTBADGE_REPO });
   return `username=x-access-token\npassword=${token.token}\n\n`;
 }
