@@ -2,37 +2,37 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;800&family=IBM+Plex+Mono:wght@400;600&display=swap">
 <style>
 /* Layout: one column. A short thesis, the four verbs as a strip that lights up with the demo, the terminal as the centrepiece, then a plain note on what is real. */
 :root {
-  --ground: #eef1f6;
-  --ink: #18202e;
-  --muted: #586274;
-  --line: #d3d9e3;
-  --brass: #b4721a;
-  --brass-soft: #f3e3c8;
-  --term: #121826;
+  --ground: #fbfaf6;
+  --ink: #0e1c2e;
+  --muted: #4a5768;
+  --line: #e5e1d8;
+  --brass: #2d6bf0;
+  --brass-soft: #e6eefe;
+  --term: #0e1c2e;
   --term-ink: #dfe5ee;
   --term-dim: #7f8aa0;
-  --term-cmd: #f0b65a;
+  --term-cmd: #8fb2ff;
   --term-ok: #7fd3a8;
   --term-stop: #f08a7a;
-  --dot: rgba(24, 32, 46, .10);
-  --display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
-  --body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --dot: rgba(45, 107, 240, .13);
+  --display: "Public Sans", "Segoe UI", system-ui, sans-serif;
+  --body: "Public Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --ground: #0d121c; --ink: #e6eaf2; --muted: #98a2b5; --line: #263042;
-    --brass: #e7a649; --brass-soft: #3a2a12; --term: #070b13; --dot: rgba(230, 234, 242, .07);
+    --ground: #0e1c2e; --ink: #f3f1ea; --muted: #b4bfcd; --line: #24384f;
+    --brass: #5b8cff; --brass-soft: #1b2f4d; --term: #081322; --dot: rgba(120, 160, 255, .14);
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --ground: #0d121c; --ink: #e6eaf2; --muted: #98a2b5; --line: #263042;
-  --brass: #e7a649; --brass-soft: #3a2a12; --term: #070b13; --dot: rgba(230, 234, 242, .07);
+  --ground: #0e1c2e; --ink: #f3f1ea; --muted: #b4bfcd; --line: #24384f;
+  --brass: #5b8cff; --brass-soft: #1b2f4d; --term: #081322; --dot: rgba(120, 160, 255, .14);
   color-scheme: dark;
 }
 html { height: 100%; }
@@ -42,12 +42,12 @@ body { background: var(--ground); color: var(--ink); font: 400 1rem/1.6 var(--bo
   padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
   display: grid; gap: 1.75rem; }
 .eyebrow { font: 600 .75rem/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--brass); }
-h1 { font: 700 clamp(2rem, 5.5vw, 3.6rem)/1.02 var(--display); letter-spacing: -.02em; margin: .5rem 0 .75rem; text-wrap: balance; }
+h1 { font: 800 clamp(2rem, 5.5vw, 3.6rem)/1.02 var(--display); letter-spacing: -.02em; margin: .5rem 0 .75rem; text-wrap: balance; }
 .lede { max-width: 40rem; color: var(--muted); margin: 0; font-size: 1.05rem; }
 .verbs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; list-style: none; margin: 0; padding: 0; }
 .verb { border: 1px solid var(--line); border-radius: 10px; padding: .7rem .85rem; background: color-mix(in srgb, var(--ground) 80%, transparent);
   transition: border-color .3s, background .3s, transform .3s; min-width: 0; }
-.verb b { display: block; font: 700 1.05rem/1.2 var(--display); }
+.verb b { display: block; font: 800 1.05rem/1.2 var(--display); }
 .verb span { display: block; font-size: .82rem; color: var(--muted); line-height: 1.35; margin-top: .2rem; }
 .verb.on { border-color: var(--brass); background: var(--brass-soft); transform: translateY(-2px); }
 .term { background: var(--term); color: var(--term-ink); border-radius: 14px; overflow: hidden;
@@ -117,7 +117,7 @@ code { font-family: var(--mono); font-size: .88em; }
     </div>
     <div>
       <h2>Next</h2>
-      <p>Once the bots are created on GitHub, this becomes a real screen recording: a pull request opening under "Relay Software Engineer".</p>
+      <p>Once the bots are created on GitHub, this becomes a real screen recording: a pull request opening under "Relay™ Software Engineer".</p>
     </div>
   </section>
 </main>
