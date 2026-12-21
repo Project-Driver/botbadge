@@ -1,1 +1,6 @@
-Stub. Claude builds this package later; see ../../SPEC.md.
+# @botbadge/onboard
+
+Local GitHub App manifest onboarding flow for BotBadge. Runs a loopback-only
+`127.0.0.1` callback server with CSRF `state` validation, exchanges the
+one-time manifest code with GitHub, validates the returned app metadata, and
+never prints or renders the private key (PEM). Zero external runtime deps.

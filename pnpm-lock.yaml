@@ -9,6 +9,10 @@ importers:
   .: {}
 
   packages/cli:
+    dependencies:
+      '@botbadge/onboard':
+        specifier: workspace:*
+        version: link:../onboard
     devDependencies:
       '@types/node':
         specifier: ^20.19.0
@@ -17,7 +21,14 @@ importers:
         specifier: ^5.9.0
         version: 5.9.3
 
-  packages/onboard: {}
+  packages/onboard:
+    devDependencies:
+      '@types/node':
+        specifier: ^20.19.0
+        version: 20.19.43
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
 
 packages:
 
