@@ -3,6 +3,11 @@
   "version": "0.0.0",
   "private": true,
   "license": "MIT",
-  "engines": { "node": ">=20" },
-  "scripts": { "build": "pnpm --filter @botbadge/cli build", "test": "pnpm --filter @botbadge/cli test" }
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "pnpm --filter @botbadge/onboard build && pnpm --filter @botbadge/cli build",
+    "test": "pnpm --filter @botbadge/onboard test && pnpm --filter @botbadge/cli test"
+  }
 }
