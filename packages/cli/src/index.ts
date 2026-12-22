@@ -9,15 +9,38 @@ import { appName, normalize, role, ROLES } from './naming.js';
 import { runManifestFlow } from './manifest.js';
 import { locations } from './paths.js';
 import type { AgentInfo } from './store.js';
-import { credential, readLog, resolveRepo, runBot } from './run.js';
+import { credential, formatTrailers, readLog, resolveRepo, runBot, type CostTier, type Provenance, type RequesterKind } from './run.js';
 
-function options(args: string[], allowed: string[]) {
+function options(args: string[], allowed: string[], flags: string[] = []) {
   const result: Record<string, string> = {};
-  for (let i = 0; i < args.length; i += 2) {
-    if (!allowed.includes(args[i]) || !args[i + 1] || args[i + 1].startsWith('--') || result[args[i]]) throw new Error(`Invalid option ${args[i]}`);
-    result[args[i]] = args[i + 1];
+  const setFlags = new Set<string>();
+  for (let i = 0; i < args.length; ) {
+    const key = args[i];
+    if (flags.includes(key)) {
+      if (setFlags.has(key)) throw new Error(`Invalid option ${key}`);
+      setFlags.add(key);
+      i += 1;
+      continue;
+    }
+    if (!allowed.includes(key) || !args[i + 1] || args[i + 1].startsWith('--') || result[key]) throw new Error(`Invalid option ${key}`);
+    result[key] = args[i + 1];
+    i += 2;
   }
-  return result;
+  return { values: result, flags: setFlags };
+}
+const PROVENANCE_OPTS = ['--engine', '--model', '--agent', '--lane', '--requested-by', '--requester-kind', '--task', '--tier'];
+function parseProvenance(values: Record<string, string>, flags: Set<string>): Provenance {
+  return {
+    engine: values['--engine'] ?? process.env.BOTBADGE_ENGINE,
+    model: values['--model'] ?? process.env.BOTBADGE_MODEL,
+    agent: values['--agent'] ?? process.env.BOTBADGE_AGENT_NAME,
+    lane: values['--lane'] ?? process.env.BOTBADGE_LANE,
+    requestedBy: values['--requested-by'] ?? process.env.BOTBADGE_REQUESTED_BY,
+    requesterKind: (values['--requester-kind'] ?? process.env.BOTBADGE_REQUESTER_KIND) as RequesterKind | undefined,
+    task: values['--task'] ?? process.env.BOTBADGE_TASK,
+    tier: (values['--tier'] ?? process.env.BOTBADGE_TIER) as CostTier | undefined,
+    requireProvenance: flags.has('--require-provenance'),
+  };
 }
 function printAgent(agent: AgentInfo) {
   const access = Object.entries(agent.permissions ?? {}).map(([k, v]) => `${k}:${v}`).join(',');
@@ -38,7 +61,12 @@ function productName() {
 }
 const USAGE = [
   'Usage: botbadge setup [--product P] [--org ORG] [--roles r1,r2] [--name "Display Name"] [--machine M]',
-  '       botbadge run <role> [--repo owner/name] [--engine NAME] -- <cmd...>',
+  '       botbadge run <role> [--repo owner/name] [--engine NAME] [--model NAME] [--agent NAME]',
+  '                    [--lane NAME] [--requested-by WHO] [--requester-kind human|team|system|agent]',
+  '                    [--task REF] [--tier local|free|sub|paid] [--require-provenance] -- <cmd...>',
+  '       botbadge trailers <role> [--machine M] [--engine NAME] [--model NAME] [--agent NAME]',
+  '                         [--lane NAME] [--requested-by WHO] [--requester-kind human|team|system|agent]',
+  '                         [--task REF] [--tier local|free|sub|paid] [--require-provenance]',
   '       botbadge pause <role|all> | unpause <role|all>',
   '       botbadge log [--role R] [--last N]',
   '       botbadge list | remove <role>',
@@ -49,7 +77,7 @@ const USAGE = [
 export async function main(args: string[], ask: StoreClient = localStore, manifestFlow = runManifestFlow): Promise<number> {
   const [command, ...rest] = args;
   if (command === 'setup') {
-    const opts = options(rest, ['--product', '--machine', '--org', '--roles', '--name']);
+    const { values: opts } = options(rest, ['--product', '--machine', '--org', '--roles', '--name']);
     const roles = (opts['--roles'] ?? Object.keys(ROLES).join(',')).split(',').map(r => r.trim()).filter(Boolean);
     roles.forEach(role);
     if (!roles.length) throw new Error(`--roles is empty. Roles: ${Object.keys(ROLES).join(', ')}`);
@@ -76,9 +104,17 @@ export async function main(args: string[], ask: StoreClient = localStore, manife
   }
   if (command === 'run') {
     const boundary = rest.indexOf('--');
-    if (boundary < 1 || rest[0].startsWith('--')) throw new Error('Usage: botbadge run <role> [--repo owner/name] -- <cmd...>');
-    const opts = options(rest.slice(1, boundary), ['--repo', '--engine']);
-    return runBot(rest[0], resolveRepo(opts['--repo']), rest.slice(boundary + 1), ask, undefined, undefined, undefined, opts['--engine'] ?? process.env.BOTBADGE_ENGINE);
+    if (boundary < 1 || rest[0].startsWith('--')) throw new Error('Usage: botbadge run <role> [--repo owner/name] [provenance flags] -- <cmd...>');
+    const { values: opts, flags } = options(rest.slice(1, boundary), ['--repo', ...PROVENANCE_OPTS], ['--require-provenance']);
+    return runBot(rest[0], resolveRepo(opts['--repo']), rest.slice(boundary + 1), ask, undefined, undefined, undefined, parseProvenance(opts, flags));
+  }
+  if (command === 'trailers') {
+    if (!rest.length || rest[0].startsWith('--')) throw new Error('Usage: botbadge trailers <role> [--machine M] [provenance flags]');
+    role(rest[0]);
+    const { values: opts, flags } = options(rest.slice(1), ['--machine', ...PROVENANCE_OPTS], ['--require-provenance']);
+    const machine = opts['--machine'] ?? os.hostname().split('.')[0];
+    console.log(formatTrailers(rest[0], machine, parseProvenance(opts, flags)).join('\n'));
+    return 0;
   }
   if (command === 'pause' || command === 'unpause') {
     if (rest.length !== 1) throw new Error(`Usage: botbadge ${command} <role|all>`);
@@ -93,12 +129,23 @@ export async function main(args: string[], ask: StoreClient = localStore, manife
     return 0;
   }
   if (command === 'log') {
-    const opts = options(rest, ['--role', '--last']);
+    const { values: opts } = options(rest, ['--role', '--last']);
     const last = Number(opts['--last'] ?? 20);
     if (!Number.isInteger(last) || last < 1) throw new Error('--last needs a whole number');
     const entries = readLog(path.join(locations().data, 'log.jsonl')).filter(e => !opts['--role'] || e.role === opts['--role']).slice(-last);
     if (!entries.length) console.log('No bot activity logged yet.');
-    for (const e of entries) console.log(`${new Date(e.time).toLocaleString()} | ${e.role} | ${e.repo} | ${e.result} | ${e.seconds}s | ${e.command} | ${e.folder}`);
+    for (const e of entries) {
+      const meta = [
+        e.engine ? `engine=${e.engine}` : '',
+        e.model ? `model=${e.model}` : '',
+        e.agent ? `agent=${e.agent}` : '',
+        e.lane ? `lane=${e.lane}` : '',
+        e.requestedBy ? `by=${e.requestedBy}${e.requesterKind ? `(${e.requesterKind})` : ''}` : (e.requesterKind ? `kind=${e.requesterKind}` : ''),
+        e.task ? `task=${e.task}` : '',
+        e.tier ? `tier=${e.tier}` : '',
+      ].filter(Boolean).join(' ');
+      console.log(`${new Date(e.time).toLocaleString()} | ${e.role} | ${e.repo} | ${e.result} | ${e.seconds}s${meta ? ' | ' + meta : ''} | ${e.command} | ${e.folder}`);
+    }
     return 0;
   }
   if (command === 'list') { (await ask<AgentInfo[]>({ type: 'list' })).forEach(printAgent); return 0; }

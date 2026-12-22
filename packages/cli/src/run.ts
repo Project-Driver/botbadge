@@ -31,9 +31,83 @@ const HOOKS = ['applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commi
 // relative to the folder hooks run in.
 const FIND_REPO_HOOKS = `orig=$(GIT_CONFIG_COUNT=0 GIT_CONFIG_GLOBAL=/dev/null git rev-parse --git-path hooks 2>/dev/null) || orig=""
 `;
+export type RequesterKind = 'human' | 'team' | 'system' | 'agent';
+export type CostTier = 'local' | 'free' | 'sub' | 'paid';
+export interface Provenance {
+  engine?: string;
+  model?: string;
+  agent?: string;
+  lane?: string;
+  requestedBy?: string;
+  requesterKind?: RequesterKind;
+  task?: string;
+  tier?: CostTier;
+  requireProvenance?: boolean;
+}
+
+const REQUESTER_KINDS = new Set<RequesterKind>(['human', 'team', 'system', 'agent']);
+const COST_TIERS = new Set<CostTier>(['local', 'free', 'sub', 'paid']);
+
+/** Plain one-word labels for the who-ran-it line (no newlines or shell surprises). */
+const label = (value: string | undefined) => (value ?? '').replace(/[^A-Za-z0-9 ._-]/g, '').trim().slice(0, 40);
+/** Clean provenance metadata allowing #, /, @, : for task refs and requester handles. */
+const cleanMeta = (value: string | undefined) => (value ?? '').replace(/[^A-Za-z0-9 ._@/#:-]/g, '').trim().slice(0, 64);
+
+function asProvenance(value?: string | Provenance): Provenance {
+  if (!value) return {};
+  return typeof value === 'string' ? { engine: value } : value;
+}
+
+export function validateProvenance(input: Provenance): Provenance {
+  const out: Provenance = {
+    engine: label(input.engine) || undefined,
+    model: cleanMeta(input.model) || undefined,
+    agent: cleanMeta(input.agent) || undefined,
+    lane: cleanMeta(input.lane) || undefined,
+    requestedBy: cleanMeta(input.requestedBy) || undefined,
+    task: cleanMeta(input.task) || undefined,
+    requireProvenance: Boolean(input.requireProvenance),
+  };
+  const rawKind = (input.requesterKind ?? '').trim().toLowerCase();
+  if (rawKind) {
+    if (!REQUESTER_KINDS.has(rawKind as RequesterKind)) {
+      throw new Error(`Invalid --requester-kind '${rawKind}'. Expected one of: human, team, system, agent`);
+    }
+    out.requesterKind = rawKind as RequesterKind;
+  }
+  const rawTier = (input.tier ?? '').trim().toLowerCase();
+  if (rawTier) {
+    if (!COST_TIERS.has(rawTier as CostTier)) {
+      throw new Error(`Invalid --tier '${rawTier}'. Expected one of: local, free, sub, paid`);
+    }
+    out.tier = rawTier as CostTier;
+  }
+  if (out.requireProvenance && (!out.requestedBy || !out.requesterKind)) {
+    throw new Error('Refusing to run: --require-provenance requires --requested-by and --requester-kind (human|team|system|agent)');
+  }
+  return out;
+}
+
+export function formatTrailers(role: string, ranOn: string, p: Provenance = {}): string[] {
+  const v = validateProvenance(p);
+  const lines = [
+    `Bot-Role: ${label(role) || 'unknown'}`,
+    `Ran-on: ${label(ranOn) || 'unknown'}`,
+    `Engine: ${v.engine ?? 'not given'}`,
+  ];
+  if (v.model) lines.push(`Model: ${v.model}`);
+  if (v.agent) lines.push(`Agent: ${v.agent}`);
+  if (v.lane) lines.push(`Lane: ${v.lane}`);
+  if (v.requestedBy) lines.push(`Requested-by: ${v.requestedBy}`);
+  if (v.requesterKind) lines.push(`Requester-kind: ${v.requesterKind}`);
+  if (v.task) lines.push(`Task: ${v.task}`);
+  if (v.tier) lines.push(`Tier: ${v.tier}`);
+  return lines;
+}
+
 /**
- * The "who ran it" line: prepare-commit-msg (which still runs with --no-verify) adds
- * "Ran-on: <machine>" and, when known, "Engine: <AI tool>" to every commit the bot makes.
+ * The "who ran it" block: prepare-commit-msg (which still runs with --no-verify) adds
+ * Bot-Role, Ran-on, Engine, and any supplied provenance trailers to every commit the bot makes.
  */
 function writeHooks(dir: string): string {
   const hooks = path.join(dir, 'hooks');
@@ -41,24 +115,53 @@ function writeHooks(dir: string): string {
   for (const name of HOOKS) {
     const body = name === 'prepare-commit-msg'
       ? `${FIND_REPO_HOOKS}if [ -n "$orig" ] && [ -x "$orig/${name}" ]; then "$orig/${name}" "$@" || exit $?; fi
-git interpret-trailers --in-place --if-exists replace --if-missing add --trailer "Ran-on: \${BOTBADGE_RAN_ON:-unknown}" --trailer "Engine: \${BOTBADGE_ENGINE:-not given}" "$1" || exit $?
+set -- "$1"
+trailers_add() {
+  git interpret-trailers --in-place --if-exists replace --if-missing add "$@" || exit $?
+}
+set -- --trailer "Bot-Role: \${BOTBADGE_AGENT:-unknown}" --trailer "Ran-on: \${BOTBADGE_RAN_ON:-unknown}" --trailer "Engine: \${BOTBADGE_ENGINE:-not given}"
+[ -n "\${BOTBADGE_MODEL:-}" ] && set -- "$@" --trailer "Model: \${BOTBADGE_MODEL}"
+[ -n "\${BOTBADGE_AGENT_NAME:-}" ] && set -- "$@" --trailer "Agent: \${BOTBADGE_AGENT_NAME}"
+[ -n "\${BOTBADGE_LANE:-}" ] && set -- "$@" --trailer "Lane: \${BOTBADGE_LANE}"
+[ -n "\${BOTBADGE_REQUESTED_BY:-}" ] && set -- "$@" --trailer "Requested-by: \${BOTBADGE_REQUESTED_BY}"
+[ -n "\${BOTBADGE_REQUESTER_KIND:-}" ] && set -- "$@" --trailer "Requester-kind: \${BOTBADGE_REQUESTER_KIND}"
+[ -n "\${BOTBADGE_TASK:-}" ] && set -- "$@" --trailer "Task: \${BOTBADGE_TASK}"
+[ -n "\${BOTBADGE_TIER:-}" ] && set -- "$@" --trailer "Tier: \${BOTBADGE_TIER}"
+trailers_add "$@" "$MSG_FILE"
 exit 0
 `
       : `${FIND_REPO_HOOKS}if [ -n "$orig" ] && [ -x "$orig/${name}" ]; then exec "$orig/${name}" "$@"; fi
 exit 0
 `;
-    writeFileSync(path.join(hooks, name), `#!/bin/sh\n# BotBadge: run the repo's own ${name} hook${name === 'prepare-commit-msg' ? ', then add the who-ran-it line' : ''}.\n${body}`, { mode: 0o755 });
+    const hookBody = name === 'prepare-commit-msg'
+      ? `MSG_FILE="$1"\n${body}`
+      : body;
+    writeFileSync(path.join(hooks, name), `#!/bin/sh\n# BotBadge: run the repo's own ${name} hook${name === 'prepare-commit-msg' ? ', then add the who-ran-it provenance trailers' : ''}.\n${hookBody}`, { mode: 0o755 });
   }
   return hooks;
 }
-/** Plain one-word labels for the who-ran-it line (no newlines or shell surprises). */
-const label = (value: string | undefined) => (value ?? '').replace(/[^A-Za-z0-9 ._-]/g, '').trim().slice(0, 40);
 
-export function botEnvironment(agent: string, repo: string, token: Token, dir: string, inherited = process.env, engine = inherited.BOTBADGE_ENGINE): NodeJS.ProcessEnv {
+function provenanceFromEnv(inherited: NodeJS.ProcessEnv, explicit?: string | Provenance): Provenance {
+  const p = asProvenance(explicit);
+  return validateProvenance({
+    engine: p.engine ?? inherited.BOTBADGE_ENGINE,
+    model: p.model ?? inherited.BOTBADGE_MODEL,
+    agent: p.agent ?? inherited.BOTBADGE_AGENT_NAME,
+    lane: p.lane ?? inherited.BOTBADGE_LANE,
+    requestedBy: p.requestedBy ?? inherited.BOTBADGE_REQUESTED_BY,
+    requesterKind: (p.requesterKind ?? inherited.BOTBADGE_REQUESTER_KIND) as RequesterKind | undefined,
+    task: p.task ?? inherited.BOTBADGE_TASK,
+    tier: (p.tier ?? inherited.BOTBADGE_TIER) as CostTier | undefined,
+    requireProvenance: p.requireProvenance,
+  });
+}
+
+export function botEnvironment(agent: string, repo: string, token: Token, dir: string, inherited = process.env, engineOrProvenance: string | Provenance | undefined = inherited.BOTBADGE_ENGINE): NodeJS.ProcessEnv {
   const env = { ...inherited };
   for (const key of Object.keys(env)) {
     if (/^(GH_TOKEN|GITHUB_TOKEN|GH_ENTERPRISE_TOKEN|GITHUB_ENTERPRISE_TOKEN|SSH_AUTH_SOCK|GIT_CONFIG.*|GIT_SSH.*|GIT_ASKPASS|SSH_ASKPASS|GIT_TERMINAL_PROMPT|GH_HOST|GH_REPO|GIT_DIR|GIT_WORK_TREE|GIT_COMMON_DIR|GIT_NAMESPACE|GIT_INDEX_FILE|GIT_OBJECT_DIRECTORY|GIT_ALTERNATE_OBJECT_DIRECTORIES|GIT_CEILING_DIRECTORIES|GIT_DISCOVERY_ACROSS_FILESYSTEM)$/i.test(key)) delete env[key];
   }
+  const prov = provenanceFromEnv(inherited, engineOrProvenance);
   const name = `${token.slug}[bot]`;
   const email = `${token.botUserId}+${name}@users.noreply.github.com`;
   const global = path.join(dir, 'gitconfig');
@@ -76,7 +179,20 @@ export function botEnvironment(agent: string, repo: string, token: Token, dir: s
   }
   // Command-scope settings also override credential helpers and identities in repo-local config.
   settings.forEach(([key, value], index) => { env[`GIT_CONFIG_KEY_${index}`] = key; env[`GIT_CONFIG_VALUE_${index}`] = value; });
-  Object.assign(env, { GIT_CONFIG_COUNT: String(settings.length), GH_TOKEN: token.token, GITHUB_TOKEN: token.token, GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', GIT_SSH_COMMAND: 'false', GIT_TERMINAL_PROMPT: '0', GH_CONFIG_DIR: gh, GH_PROMPT_DISABLED: '1', BOTBADGE_AGENT: agent, BOTBADGE_REPO: repo, BOTBADGE_RAN_ON: label(os.hostname().split('.')[0]), BOTBADGE_ENGINE: label(engine), GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email });
+  Object.assign(env, { GIT_CONFIG_COUNT: String(settings.length), GH_TOKEN: token.token, GITHUB_TOKEN: token.token, GIT_CONFIG_GLOBAL: global, GIT_CONFIG_NOSYSTEM: '1', GIT_SSH_COMMAND: 'false', GIT_TERMINAL_PROMPT: '0', GH_CONFIG_DIR: gh, GH_PROMPT_DISABLED: '1', BOTBADGE_AGENT: agent, BOTBADGE_REPO: repo, BOTBADGE_RAN_ON: label(os.hostname().split('.')[0]), BOTBADGE_ENGINE: prov.engine ?? '', GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email });
+  const optEnv: [string, string | undefined][] = [
+    ['BOTBADGE_MODEL', prov.model],
+    ['BOTBADGE_AGENT_NAME', prov.agent],
+    ['BOTBADGE_LANE', prov.lane],
+    ['BOTBADGE_REQUESTED_BY', prov.requestedBy],
+    ['BOTBADGE_REQUESTER_KIND', prov.requesterKind],
+    ['BOTBADGE_TASK', prov.task],
+    ['BOTBADGE_TIER', prov.tier],
+  ];
+  for (const [k, v] of optEnv) {
+    if (v) env[k] = v;
+    else delete env[k];
+  }
   return env;
 }
 /**
@@ -109,7 +225,23 @@ export function assertNoRepoCredentials(cwd = process.cwd()): void {
   if (/:\/\/[^/\s]*@/.test(urls.replace(/ssh:\/\/git@/gi, ''))) throw new Error('Refusing to run: a remote URL in this repo has a user or token embedded in it. Use a plain https://github.com/owner/name URL.');
 }
 /** The activity log: one JSON line per run in ~/.botbadge/log.jsonl (0600). Local only, never sent anywhere. */
-export interface LogEntry { time: string; role: string; repo: string; command: string; folder: string; result: string; seconds: number }
+export interface LogEntry {
+  time: string;
+  role: string;
+  repo: string;
+  command: string;
+  folder: string;
+  result: string;
+  seconds: number;
+  engine?: string;
+  model?: string;
+  agent?: string;
+  lane?: string;
+  requestedBy?: string;
+  requesterKind?: RequesterKind;
+  task?: string;
+  tier?: CostTier;
+}
 export function writeLog(file: string, entry: LogEntry): void {
   try {
     mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -123,19 +255,34 @@ export function readLog(file: string): LogEntry[] {
 }
 const defaultLog = () => path.join(locations().data, 'log.jsonl');
 
-export async function runBot(agent: string, repo: string, command: string[], ask: StoreClient, spawnChild = spawn, cwd = process.cwd(), logFile = defaultLog(), engine = process.env.BOTBADGE_ENGINE): Promise<number> {
+export async function runBot(agent: string, repo: string, command: string[], ask: StoreClient, spawnChild = spawn, cwd = process.cwd(), logFile = defaultLog(), engineOrProvenance: string | Provenance | undefined = process.env.BOTBADGE_ENGINE): Promise<number> {
   if (!command.length) throw new Error('Expected a command after --');
   const started = Date.now();
-  const log = (result: string) => writeLog(logFile, { time: new Date(started).toISOString(), role: agent, repo, command: command.join(' ').slice(0, 200), folder: cwd, result, seconds: Math.round((Date.now() - started) / 1000) });
+  const rawProv = asProvenance(engineOrProvenance);
+  const logMeta: Partial<LogEntry> = {};
+  const fillMeta = (p: Provenance) => {
+    if (p.engine) logMeta.engine = p.engine;
+    if (p.model) logMeta.model = p.model;
+    if (p.agent) logMeta.agent = p.agent;
+    if (p.lane) logMeta.lane = p.lane;
+    if (p.requestedBy) logMeta.requestedBy = p.requestedBy;
+    if (p.requesterKind) logMeta.requesterKind = p.requesterKind;
+    if (p.task) logMeta.task = p.task;
+    if (p.tier) logMeta.tier = p.tier;
+  };
+  const log = (result: string) => writeLog(logFile, { time: new Date(started).toISOString(), role: agent, repo, command: command.join(' ').slice(0, 200), folder: cwd, result, seconds: Math.round((Date.now() - started) / 1000), ...logMeta });
+  let prov: Provenance;
   let token: Token;
   try {
+    prov = provenanceFromEnv(process.env, rawProv);
+    fillMeta(prov);
     assertNoRepoCredentials(cwd);
     token = await ask<Token>({ type: 'token', agent, repo });
   } catch (error) { log(`refused: ${(error as Error).message}`); throw error; }
   const dir = mkdtempSync(path.join(os.tmpdir(), 'botbadge-'));
   let result = 'did not start';
   try {
-    const env = botEnvironment(agent, repo, token, dir, process.env, engine);
+    const env = botEnvironment(agent, repo, token, dir, process.env, prov);
     const child = spawnChild(command[0], command.slice(1), { env, stdio: 'inherit', cwd });
     const refresh = setInterval(() => { void ask<Token>({ type: 'token', agent, repo }).catch(() => { console.error('Bot token refresh failed'); child.kill(); }); }, 50 * 60_000);
     const forward = (signal: NodeJS.Signals) => child.kill(signal);
