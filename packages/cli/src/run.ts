@@ -33,6 +33,7 @@ const FIND_REPO_HOOKS = `orig=$(GIT_CONFIG_COUNT=0 GIT_CONFIG_GLOBAL=/dev/null g
 `;
 export type RequesterKind = 'human' | 'team' | 'system' | 'agent';
 export type CostTier = 'local' | 'free' | 'sub' | 'paid';
+export type ReviewVerdict = 'approved' | 'changes-requested' | 'commented';
 export interface Provenance {
   engine?: string;
   model?: string;
@@ -42,16 +43,19 @@ export interface Provenance {
   requesterKind?: RequesterKind;
   task?: string;
   tier?: CostTier;
+  reviewedBy?: string;
+  reviewVerdict?: ReviewVerdict;
   requireProvenance?: boolean;
 }
 
 const REQUESTER_KINDS = new Set<RequesterKind>(['human', 'team', 'system', 'agent']);
 const COST_TIERS = new Set<CostTier>(['local', 'free', 'sub', 'paid']);
+const REVIEW_VERDICTS = new Set<ReviewVerdict>(['approved', 'changes-requested', 'commented']);
 
 /** Plain one-word labels for the who-ran-it line (no newlines or shell surprises). */
 const label = (value: string | undefined) => (value ?? '').replace(/[^A-Za-z0-9 ._-]/g, '').trim().slice(0, 40);
-/** Clean provenance metadata allowing #, /, @, : for task refs and requester handles. */
-const cleanMeta = (value: string | undefined) => (value ?? '').replace(/[^A-Za-z0-9 ._@/#:-]/g, '').trim().slice(0, 64);
+/** Clean provenance metadata allowing #, /, @, :, [ ] for task refs and bot handles (e.g. name[bot]). */
+const cleanMeta = (value: string | undefined) => (value ?? '').replace(/[^A-Za-z0-9 ._@/#:\[\]-]/g, '').trim().slice(0, 64);
 
 function asProvenance(value?: string | Provenance): Provenance {
   if (!value) return {};
@@ -66,6 +70,7 @@ export function validateProvenance(input: Provenance): Provenance {
     lane: cleanMeta(input.lane) || undefined,
     requestedBy: cleanMeta(input.requestedBy) || undefined,
     task: cleanMeta(input.task) || undefined,
+    reviewedBy: cleanMeta(input.reviewedBy) || undefined,
     requireProvenance: Boolean(input.requireProvenance),
   };
   const rawKind = (input.requesterKind ?? '').trim().toLowerCase();
@@ -81,6 +86,13 @@ export function validateProvenance(input: Provenance): Provenance {
       throw new Error(`Invalid --tier '${rawTier}'. Expected one of: local, free, sub, paid`);
     }
     out.tier = rawTier as CostTier;
+  }
+  const rawVerdict = (input.reviewVerdict ?? '').trim().toLowerCase();
+  if (rawVerdict) {
+    if (!REVIEW_VERDICTS.has(rawVerdict as ReviewVerdict)) {
+      throw new Error(`Invalid --review-verdict '${rawVerdict}'. Expected one of: approved, changes-requested, commented`);
+    }
+    out.reviewVerdict = rawVerdict as ReviewVerdict;
   }
   if (out.requireProvenance && (!out.requestedBy || !out.requesterKind)) {
     throw new Error('Refusing to run: --require-provenance requires --requested-by and --requester-kind (human|team|system|agent)');
@@ -102,6 +114,8 @@ export function formatTrailers(role: string, ranOn: string, p: Provenance = {}):
   if (v.requesterKind) lines.push(`Requester-kind: ${v.requesterKind}`);
   if (v.task) lines.push(`Task: ${v.task}`);
   if (v.tier) lines.push(`Tier: ${v.tier}`);
+  if (v.reviewedBy) lines.push(`Reviewed-by: ${v.reviewedBy}`);
+  if (v.reviewVerdict) lines.push(`Review-verdict: ${v.reviewVerdict}`);
   return lines;
 }
 
@@ -127,6 +141,8 @@ set -- --trailer "Bot-Role: \${BOTBADGE_AGENT:-unknown}" --trailer "Ran-on: \${B
 [ -n "\${BOTBADGE_REQUESTER_KIND:-}" ] && set -- "$@" --trailer "Requester-kind: \${BOTBADGE_REQUESTER_KIND}"
 [ -n "\${BOTBADGE_TASK:-}" ] && set -- "$@" --trailer "Task: \${BOTBADGE_TASK}"
 [ -n "\${BOTBADGE_TIER:-}" ] && set -- "$@" --trailer "Tier: \${BOTBADGE_TIER}"
+[ -n "\${BOTBADGE_REVIEWED_BY:-}" ] && set -- "$@" --trailer "Reviewed-by: \${BOTBADGE_REVIEWED_BY}"
+[ -n "\${BOTBADGE_REVIEW_VERDICT:-}" ] && set -- "$@" --trailer "Review-verdict: \${BOTBADGE_REVIEW_VERDICT}"
 trailers_add "$@" "$MSG_FILE"
 exit 0
 `
@@ -152,6 +168,8 @@ function provenanceFromEnv(inherited: NodeJS.ProcessEnv, explicit?: string | Pro
     requesterKind: (p.requesterKind ?? inherited.BOTBADGE_REQUESTER_KIND) as RequesterKind | undefined,
     task: p.task ?? inherited.BOTBADGE_TASK,
     tier: (p.tier ?? inherited.BOTBADGE_TIER) as CostTier | undefined,
+    reviewedBy: p.reviewedBy ?? inherited.BOTBADGE_REVIEWED_BY,
+    reviewVerdict: (p.reviewVerdict ?? inherited.BOTBADGE_REVIEW_VERDICT) as ReviewVerdict | undefined,
     requireProvenance: p.requireProvenance,
   });
 }
@@ -188,6 +206,8 @@ export function botEnvironment(agent: string, repo: string, token: Token, dir: s
     ['BOTBADGE_REQUESTER_KIND', prov.requesterKind],
     ['BOTBADGE_TASK', prov.task],
     ['BOTBADGE_TIER', prov.tier],
+    ['BOTBADGE_REVIEWED_BY', prov.reviewedBy],
+    ['BOTBADGE_REVIEW_VERDICT', prov.reviewVerdict],
   ];
   for (const [k, v] of optEnv) {
     if (v) env[k] = v;
@@ -241,6 +261,82 @@ export interface LogEntry {
   requesterKind?: RequesterKind;
   task?: string;
   tier?: CostTier;
+  reviewedBy?: string;
+  reviewVerdict?: ReviewVerdict;
+}
+
+export interface VerifyResult {
+  ok: boolean;
+  rev: string;
+  author: string;
+  trailers: Record<string, string>;
+  issues: string[];
+}
+
+export function verifyCommit(rev = 'HEAD', cwd = process.cwd(), strict = false): VerifyResult {
+  const result = spawnSync('git', ['log', '-1', '--format=%an%n%B', rev], { cwd, encoding: 'utf8' });
+  if (result.status !== 0) {
+    return { ok: false, rev, author: '', trailers: {}, issues: [`Cannot read commit '${rev}'`] };
+  }
+  const lines = result.stdout.split(/\r?\n/);
+  const author = (lines[0] ?? '').trim();
+  const body = lines.slice(1);
+  const trailers: Record<string, string> = {};
+  const keys = ['Bot-Role', 'Ran-on', 'Engine', 'Model', 'Agent', 'Lane', 'Requested-by', 'Requester-kind', 'Task', 'Tier', 'Reviewed-by', 'Review-verdict'];
+  const keyMap = new Map(keys.map(k => [k.toLowerCase(), k]));
+  for (const line of body) {
+    const m = line.match(/^([A-Za-z-]+):\s*(.+)$/);
+    if (!m) continue;
+    const canon = keyMap.get(m[1].toLowerCase());
+    if (canon) trailers[canon] = m[2].trim();
+  }
+  const issues: string[] = [];
+  const reviewer = (trailers['Reviewed-by'] ?? '').trim().toLowerCase();
+  if (reviewer) {
+    const actors = [author, trailers['Bot-Role'] ?? '', trailers['Agent'] ?? '']
+      .map(v => v.trim().toLowerCase())
+      .filter(Boolean);
+    if (actors.includes(reviewer)) {
+      issues.push(`Separation-of-duties violation: commit author/role matches Reviewed-by (${trailers['Reviewed-by']})`);
+    }
+  }
+  if (strict) {
+    for (const req of ['Bot-Role', 'Ran-on', 'Engine', 'Requested-by', 'Requester-kind']) {
+      if (!trailers[req]) issues.push(`Missing required trailer: ${req}`);
+    }
+  }
+  return { ok: issues.length === 0, rev, author, trailers, issues };
+}
+
+export interface AuditSummary {
+  total: number;
+  ok: number;
+  refused: number;
+  failed: number;
+  byRole: Record<string, number>;
+  byEngine: Record<string, number>;
+  byModel: Record<string, number>;
+  byRequesterKind: Record<string, number>;
+  byTier: Record<string, number>;
+}
+
+export function summarizeAudit(entries: LogEntry[]): AuditSummary {
+  const inc = (map: Record<string, number>, key?: string) => {
+    const k = (key ?? '').trim() || 'unspecified';
+    map[k] = (map[k] ?? 0) + 1;
+  };
+  const s: AuditSummary = { total: entries.length, ok: 0, refused: 0, failed: 0, byRole: {}, byEngine: {}, byModel: {}, byRequesterKind: {}, byTier: {} };
+  for (const e of entries) {
+    if (e.result === 'ok') s.ok += 1;
+    else if (e.result.startsWith('refused')) s.refused += 1;
+    else s.failed += 1;
+    inc(s.byRole, e.role);
+    inc(s.byEngine, e.engine);
+    inc(s.byModel, e.model);
+    inc(s.byRequesterKind, e.requesterKind);
+    inc(s.byTier, e.tier);
+  }
+  return s;
 }
 export function writeLog(file: string, entry: LogEntry): void {
   try {
@@ -269,6 +365,8 @@ export async function runBot(agent: string, repo: string, command: string[], ask
     if (p.requesterKind) logMeta.requesterKind = p.requesterKind;
     if (p.task) logMeta.task = p.task;
     if (p.tier) logMeta.tier = p.tier;
+    if (p.reviewedBy) logMeta.reviewedBy = p.reviewedBy;
+    if (p.reviewVerdict) logMeta.reviewVerdict = p.reviewVerdict;
   };
   const log = (result: string) => writeLog(logFile, { time: new Date(started).toISOString(), role: agent, repo, command: command.join(' ').slice(0, 200), folder: cwd, result, seconds: Math.round((Date.now() - started) / 1000), ...logMeta });
   let prov: Provenance;
