@@ -11,7 +11,7 @@ import { encryptionKey } from '../src/keychain.js';
 import { locations } from '../src/paths.js';
 import { Store, withLock, type Token, type Request } from '../src/store.js';
 import type { StoreClient } from '../src/client.js';
-import { botEnvironment, credential, readLog, repoFromRemote, runBot } from '../src/run.js';
+import { botEnvironment, credential, formatTrailers, readLog, repoFromRemote, runBot, validateProvenance } from '../src/run.js';
 import { main } from '../src/index.js';
 
 process.env.BOTBADGE_HOME = mkdtempSync(path.join(os.tmpdir(), 'botbadge-home-'));
@@ -400,4 +400,112 @@ test('keychain interface and fallback key file warning and permissions', () => {
 test('GitHub remote parsing supports HTTPS and both SSH forms', () => {
   for (const remote of ['https://github.com/PD/Relay.git','git@github.com:PD/Relay.git','ssh://git@github.com/PD/Relay.git']) assert.equal(repoFromRemote(remote),'pd/relay');
   assert.throws(()=>repoFromRemote('https://evil.com/PD/Relay'),/Cannot resolve/);
+});
+test('full provenance trailers written into real git commits; blank optionals omitted', () => {
+  const dir = temp();
+  try {
+    const repo = path.join(dir, 'repo'); mkdirSync(repo);
+    const git = (args: string[], env?: NodeJS.ProcessEnv) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env });
+    assert.equal(git(['init', '--quiet']).status, 0);
+    const fullEnv = botEnvironment('software-engineer', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env1-')), process.env, {
+      engine: 'antigravity',
+      model: 'gemini',
+      agent: 'relay-builder',
+      lane: 'pr-autoclear',
+      requestedBy: 'omar',
+      requesterKind: 'human',
+      task: '#3408',
+      tier: 'sub',
+    });
+    assert.equal(git(['commit', '--allow-empty', '-q', '-m', 'full provenance'], fullEnv).status, 0);
+    const fullMsg = git(['log', '-1', '--format=%B']).stdout;
+    assert.match(fullMsg, /^Bot-Role: software-engineer$/m);
+    assert.match(fullMsg, /^Engine: antigravity$/m);
+    assert.match(fullMsg, /^Model: gemini$/m);
+    assert.match(fullMsg, /^Agent: relay-builder$/m);
+    assert.match(fullMsg, /^Lane: pr-autoclear$/m);
+    assert.match(fullMsg, /^Requested-by: omar$/m);
+    assert.match(fullMsg, /^Requester-kind: human$/m);
+    assert.match(fullMsg, /^Task: #3408$/m);
+    assert.match(fullMsg, /^Tier: sub$/m);
+
+    const minEnv = botEnvironment('software-engineer', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env2-')), {}, { engine: 'codex' });
+    assert.equal(git(['commit', '--allow-empty', '-q', '-m', 'minimal provenance'], minEnv).status, 0);
+    const minMsg = git(['log', '-1', '--format=%B']).stdout;
+    assert.match(minMsg, /^Bot-Role: software-engineer$/m);
+    assert.match(minMsg, /^Engine: codex$/m);
+    assert.doesNotMatch(minMsg, /^(Model|Agent|Lane|Requested-by|Requester-kind|Task|Tier):/m);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('provenance validation rejects bad enums and --require-provenance fails closed', async () => {
+  assert.throws(() => validateProvenance({ requesterKind: 'robot' as never }), /Invalid --requester-kind/);
+  assert.throws(() => validateProvenance({ tier: 'enterprise' as never }), /Invalid --tier/);
+  assert.equal(validateProvenance({ requesterKind: 'TEAM' as never, tier: 'FREE' as never }).requesterKind, 'team');
+  assert.equal(validateProvenance({ requesterKind: 'TEAM' as never, tier: 'FREE' as never }).tier, 'free');
+
+  const dir = temp(); const logFile = path.join(dir, 'log.jsonl');
+  try {
+    const ok: StoreClient = async <T>() => fixtureToken as T;
+    const never = (() => { assert.fail('child spawned'); }) as never;
+    await assert.rejects(
+      runBot('software-engineer', 'pd/relay', ['x'], ok, never, dir, logFile, { engine: 'codex', requireProvenance: true }),
+      /--require-provenance requires/,
+    );
+    const code = await runBot('software-engineer', 'pd/relay', [process.execPath, '-e', 'process.exit(0)'], ok, undefined, dir, logFile, {
+      engine: 'antigravity',
+      model: 'gemini',
+      agent: 'relay-builder',
+      lane: 'pr-autoclear',
+      requestedBy: 'velonie',
+      requesterKind: 'team',
+      task: '#49',
+      tier: 'sub',
+      requireProvenance: true,
+    });
+    assert.equal(code, 0);
+    const entries = readLog(logFile);
+    assert.match(entries[0].result, /^refused: Refusing to run: --require-provenance/);
+    assert.equal(entries[1].result, 'ok');
+    assert.equal(entries[1].model, 'gemini');
+    assert.equal(entries[1].agent, 'relay-builder');
+    assert.equal(entries[1].lane, 'pr-autoclear');
+    assert.equal(entries[1].requestedBy, 'velonie');
+    assert.equal(entries[1].requesterKind, 'team');
+    assert.equal(entries[1].task, '#49');
+    assert.equal(entries[1].tier, 'sub');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('botbadge trailers command formats exact trailer lines', async () => {
+  const lines = formatTrailers('software-engineer', 'mammoth', {
+    engine: 'antigravity',
+    model: 'gemini',
+    agent: 'relay-builder',
+    lane: 'pr-autoclear',
+    requestedBy: 'omar',
+    requesterKind: 'human',
+    task: '#274',
+    tier: 'sub',
+  });
+  assert.deepEqual(lines, [
+    'Bot-Role: software-engineer',
+    'Ran-on: mammoth',
+    'Engine: antigravity',
+    'Model: gemini',
+    'Agent: relay-builder',
+    'Lane: pr-autoclear',
+    'Requested-by: omar',
+    'Requester-kind: human',
+    'Task: #274',
+    'Tier: sub',
+  ]);
+  const out: string[] = [];
+  const orig = console.log;
+  console.log = (...a: unknown[]) => out.push(a.join(' '));
+  try {
+    assert.equal(await main(['trailers', 'code-reviewer', '--machine', 'laptop', '--engine', 'codex', '--requested-by', 'system', '--requester-kind', 'system', '--tier', 'local', '--require-provenance']), 0);
+  } finally { console.log = orig; }
+  assert.match(out.join('\n'), /Bot-Role: code-reviewer/);
+  assert.match(out.join('\n'), /Ran-on: laptop/);
+  assert.match(out.join('\n'), /Requester-kind: system/);
+  assert.match(out.join('\n'), /Tier: local/);
 });

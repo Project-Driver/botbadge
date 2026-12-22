@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BotBadge — Scoped GitHub Bot Identities for AI Coding Agents | Project Driver</title>
-<meta name="description" content="Give every AI coding agent (Codex, Claude, Antigravity, scripts) its own scoped GitHub bot identity. Local, free, fail-closed, with commit attribution and instant pause.">
+<title>BotBadge: Scoped GitHub Bot Identities for AI Coding Agents | Project Driver</title>
+<meta name="description" content="Give every AI coding agent (Codex, Claude, Antigravity, scripts) its own scoped GitHub bot identity. Local, free, fail-closed, with full actor and requester provenance, cost tier tracking, and instant pause.">
 <link rel="canonical" href="https://project-driver.com/botbadge">
 
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -123,7 +123,7 @@ code { font-family: var(--mono); font-size: .88em; }
     </div>
     <div>
       <h2>What to look for</h2>
-      <p>The commit is signed <code>relay-software-engineer[bot]</code>, not Omar, and carries <code>Ran-on</code> and <code>Engine</code> lines. After the pause, the same bot is refused, and the log records both runs.</p>
+      <p>The commit is signed <code>relay-software-engineer[bot]</code>, not Omar, and carries full provenance trailers (<code>Bot-Role</code>, <code>Ran-on</code>, <code>Engine</code>, <code>Model</code>, <code>Agent</code>, <code>Lane</code>, <code>Requested-by</code>, <code>Requester-kind</code>, <code>Task</code>, <code>Tier</code>). Pass <code>--require-provenance</code> to fail closed when requester attribution is missing, or run <code>botbadge trailers</code> for PR bodies. After the pause, the same bot is refused, and the local log records both runs.</p>
     </div>
     <div>
       <h2>Next</h2>
@@ -138,9 +138,9 @@ const STEPS = [
     out: [['hi', 'Relay Software Engineer'], ['o', ' | role=software-engineer | machine=mammoth | app id=1101\n  access=contents:write,pull_requests:write\n'],
           ['hi', 'Relay Code Reviewer'], ['o', ' | role=code-reviewer | machine=mammoth | app id=1102\n  access=contents:read,pull_requests:write\n'],
           ['hi', 'Relay Release Engineer'], ['o', ' | role=release-engineer | machine=mammoth | app id=1103\n  access=contents:write,pull_requests:write,checks:read,statuses:read']] },
-  { verb: ['track'], cmd: 'botbadge run software-engineer --engine Codex -- git commit -m "Require email on the lead form"', out: [] },
+  { verb: ['track'], cmd: 'botbadge run software-engineer --engine Codex --model codex --agent relay-builder --lane pr-autoclear --requested-by omar --requester-kind human --task "#42" --tier sub --require-provenance -- git commit -m "Require email on the lead form"', out: [] },
   { verb: ['track'], cmd: 'git log -1',
-    out: [['o', 'commit ebeda3a\nAuthor: '], ['hi', 'relay-software-engineer[bot]'], ['o', '\n\n    Require email on the lead form\n\n    '], ['hi', 'Ran-on: MAMMOTH\n    Engine: Codex']] },
+    out: [['o', 'commit ebeda3a\nAuthor: '], ['hi', 'relay-software-engineer[bot]'], ['o', '\n\n    Require email on the lead form\n\n    '], ['hi', 'Bot-Role: software-engineer\n    Ran-on: MAMMOTH\n    Engine: Codex\n    Model: codex\n    Agent: relay-builder\n    Lane: pr-autoclear\n    Requested-by: omar\n    Requester-kind: human\n    Task: #42\n    Tier: sub']] },
   { verb: ['stop'], cmd: 'botbadge pause software-engineer',
     out: [['o', 'Relay Software Engineer: paused. It gets no new access until you run botbadge unpause software-engineer\n'],
           ['dim', 'Access it already has ends within the hour. To stop it on GitHub right away too, open the bot under Settings > GitHub Apps and click Suspend.']] },

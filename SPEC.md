@@ -19,9 +19,13 @@ The product is two commands:
 Plus `botbadge list` and `botbadge remove <role>`. (`botbadge credential` is internal: git calls it.)
 
 Small free extras (Omar okayed Dec 20 2026):
-- Who-ran-it line: every bot commit gets `Ran-on: <machine>` and, when known (`--engine` or BOTBADGE_ENGINE),
-  `Engine: <AI tool>`, added by a prepare-commit-msg hook (runs even with --no-verify). BotBadge's hooks first run the
-  repo's own hooks, so those keep working.
+- Who-ran-it & provenance block: every bot commit gets `Bot-Role: <role>`, `Ran-on: <machine>`, and
+  `Engine: <AI tool>` (plus optional `Model`, `Agent`, `Lane`, `Requested-by`, `Requester-kind`
+  [`human|team|system|agent`], `Task`, and `Tier` [`local|free|sub|paid`] trailers when supplied via flags
+  or `BOTBADGE_*` env vars), added by a `prepare-commit-msg` hook (runs even with `--no-verify`). BotBadge's
+  hooks first run the repo's own hooks, so those keep working. `--require-provenance` fails closed when
+  `--requested-by` or `--requester-kind` is missing. `botbadge trailers <role> ...` prints the same trailer
+  block for pull request bodies.
 - Pause switch: `botbadge pause <role|all>` / `unpause`. A paused bot gets no new access; tokens it already has end
   within the hour; it prints how to Suspend the app on GitHub for an instant stop.
 - Activity log: `botbadge log [--role R] [--last N]`. One line per run or refusal in ~/.botbadge/log.jsonl (0600),
