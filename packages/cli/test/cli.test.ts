@@ -11,7 +11,7 @@ import { encryptionKey } from '../src/keychain.js';
 import { locations } from '../src/paths.js';
 import { Store, withLock, type Token, type Request } from '../src/store.js';
 import type { StoreClient } from '../src/client.js';
-import { botEnvironment, credential, formatTrailers, readLog, repoFromRemote, runBot, validateProvenance } from '../src/run.js';
+import { botEnvironment, credential, formatTrailers, readLog, repoFromRemote, runBot, summarizeAudit, validateProvenance, verifyCommit } from '../src/run.js';
 import { main } from '../src/index.js';
 
 process.env.BOTBADGE_HOME = mkdtempSync(path.join(os.tmpdir(), 'botbadge-home-'));
@@ -508,4 +508,56 @@ test('botbadge trailers command formats exact trailer lines', async () => {
   assert.match(out.join('\n'), /Ran-on: laptop/);
   assert.match(out.join('\n'), /Requester-kind: system/);
   assert.match(out.join('\n'), /Tier: local/);
+});
+test('reviewed-by trailers, separation-of-duties verify, and audit summary', async () => {
+  const dir = temp();
+  try {
+    assert.throws(() => validateProvenance({ reviewVerdict: 'lgtm' as never }), /Invalid --review-verdict/);
+    const repo = path.join(dir, 'repo'); mkdirSync(repo);
+    const git = (args: string[], env?: NodeJS.ProcessEnv) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env });
+    assert.equal(git(['init', '--quiet']).status, 0);
+
+    const goodEnv = botEnvironment('software-engineer', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env-g-')), {}, {
+      engine: 'antigravity',
+      model: 'gemini',
+      agent: 'relay-builder',
+      lane: 'pr-autoclear',
+      requestedBy: 'omar',
+      requesterKind: 'human',
+      task: '#3408',
+      tier: 'sub',
+      reviewedBy: 'relay-code-reviewer[bot]',
+      reviewVerdict: 'approved',
+    });
+    assert.equal(git(['commit', '--allow-empty', '-q', '-m', 'reviewed change'], goodEnv).status, 0);
+    const goodCheck = verifyCommit('HEAD', repo, true);
+    assert.equal(goodCheck.ok, true);
+    assert.equal(goodCheck.trailers['Reviewed-by'], 'relay-code-reviewer[bot]');
+    assert.equal(goodCheck.trailers['Review-verdict'], 'approved');
+
+    const selfEnv = botEnvironment('software-engineer', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env-s-')), {}, {
+      engine: 'codex',
+      reviewedBy: 'relay-software-engineer[bot]',
+      reviewVerdict: 'approved',
+    });
+    assert.equal(git(['commit', '--allow-empty', '-q', '-m', 'self reviewed'], selfEnv).status, 0);
+    const selfCheck = verifyCommit('HEAD', repo, true);
+    assert.equal(selfCheck.ok, false);
+    assert.ok(selfCheck.issues.some(i => /Separation-of-duties/.test(i)));
+    assert.ok(selfCheck.issues.some(i => /Requested-by/.test(i)));
+    assert.ok(selfCheck.issues.some(i => /Requester-kind/.test(i)));
+
+    const summary = summarizeAudit([
+      { time: new Date().toISOString(), role: 'software-engineer', repo: 'pd/relay', command: 'git push', folder: dir, result: 'ok', seconds: 2, engine: 'antigravity', model: 'gemini', requesterKind: 'human', tier: 'sub' },
+      { time: new Date().toISOString(), role: 'code-reviewer', repo: 'pd/relay', command: 'gh pr review', folder: dir, result: 'refused: paused', seconds: 0, engine: 'muse', model: 'muse-wonder', requesterKind: 'system', tier: 'free' },
+      { time: new Date().toISOString(), role: 'software-engineer', repo: 'pd/relay', command: 'npm test', folder: dir, result: 'exit 1', seconds: 5, engine: 'opencode', model: 'nim-super', requesterKind: 'team', tier: 'free' },
+    ]);
+    assert.equal(summary.total, 3);
+    assert.equal(summary.ok, 1);
+    assert.equal(summary.refused, 1);
+    assert.equal(summary.failed, 1);
+    assert.equal(summary.byRole['software-engineer'], 2);
+    assert.equal(summary.byTier['free'], 2);
+    assert.equal(summary.byRequesterKind['team'], 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

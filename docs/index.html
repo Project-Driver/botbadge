@@ -123,7 +123,7 @@ code { font-family: var(--mono); font-size: .88em; }
     </div>
     <div>
       <h2>What to look for</h2>
-      <p>The commit is signed <code>relay-software-engineer[bot]</code>, not Omar, and carries full provenance trailers (<code>Bot-Role</code>, <code>Ran-on</code>, <code>Engine</code>, <code>Model</code>, <code>Agent</code>, <code>Lane</code>, <code>Requested-by</code>, <code>Requester-kind</code>, <code>Task</code>, <code>Tier</code>). Pass <code>--require-provenance</code> to fail closed when requester attribution is missing, or run <code>botbadge trailers</code> for PR bodies. After the pause, the same bot is refused, and the local log records both runs.</p>
+      <p>The commit is signed <code>relay-software-engineer[bot]</code>, not Omar, and carries full provenance trailers (<code>Bot-Role</code>, <code>Ran-on</code>, <code>Engine</code>, <code>Model</code>, <code>Agent</code>, <code>Lane</code>, <code>Requested-by</code>, <code>Requester-kind</code>, <code>Task</code>, <code>Tier</code>, <code>Reviewed-by</code>, <code>Review-verdict</code>). Pass <code>--require-provenance</code> to fail closed when requester attribution is missing, run <code>botbadge trailers</code> for PR bodies, <code>botbadge verify --strict</code> to enforce separation of duties, and <code>botbadge audit</code> for local role/engine/tier totals. After the pause, the same bot is refused, and the local log records both runs.</p>
     </div>
     <div>
       <h2>Next</h2>

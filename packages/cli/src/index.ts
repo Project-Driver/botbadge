@@ -9,7 +9,7 @@ import { appName, normalize, role, ROLES } from './naming.js';
 import { runManifestFlow } from './manifest.js';
 import { locations } from './paths.js';
 import type { AgentInfo } from './store.js';
-import { credential, formatTrailers, readLog, resolveRepo, runBot, type CostTier, type Provenance, type RequesterKind } from './run.js';
+import { credential, formatTrailers, readLog, resolveRepo, runBot, summarizeAudit, verifyCommit, type CostTier, type Provenance, type RequesterKind, type ReviewVerdict } from './run.js';
 
 function options(args: string[], allowed: string[], flags: string[] = []) {
   const result: Record<string, string> = {};
@@ -28,7 +28,7 @@ function options(args: string[], allowed: string[], flags: string[] = []) {
   }
   return { values: result, flags: setFlags };
 }
-const PROVENANCE_OPTS = ['--engine', '--model', '--agent', '--lane', '--requested-by', '--requester-kind', '--task', '--tier'];
+const PROVENANCE_OPTS = ['--engine', '--model', '--agent', '--lane', '--requested-by', '--requester-kind', '--task', '--tier', '--reviewed-by', '--review-verdict'];
 function parseProvenance(values: Record<string, string>, flags: Set<string>): Provenance {
   return {
     engine: values['--engine'] ?? process.env.BOTBADGE_ENGINE,
@@ -39,6 +39,8 @@ function parseProvenance(values: Record<string, string>, flags: Set<string>): Pr
     requesterKind: (values['--requester-kind'] ?? process.env.BOTBADGE_REQUESTER_KIND) as RequesterKind | undefined,
     task: values['--task'] ?? process.env.BOTBADGE_TASK,
     tier: (values['--tier'] ?? process.env.BOTBADGE_TIER) as CostTier | undefined,
+    reviewedBy: values['--reviewed-by'] ?? process.env.BOTBADGE_REVIEWED_BY,
+    reviewVerdict: (values['--review-verdict'] ?? process.env.BOTBADGE_REVIEW_VERDICT) as ReviewVerdict | undefined,
     requireProvenance: flags.has('--require-provenance'),
   };
 }
@@ -63,10 +65,11 @@ const USAGE = [
   'Usage: botbadge setup [--product P] [--org ORG] [--roles r1,r2] [--name "Display Name"] [--machine M]',
   '       botbadge run <role> [--repo owner/name] [--engine NAME] [--model NAME] [--agent NAME]',
   '                    [--lane NAME] [--requested-by WHO] [--requester-kind human|team|system|agent]',
-  '                    [--task REF] [--tier local|free|sub|paid] [--require-provenance] -- <cmd...>',
-  '       botbadge trailers <role> [--machine M] [--engine NAME] [--model NAME] [--agent NAME]',
-  '                         [--lane NAME] [--requested-by WHO] [--requester-kind human|team|system|agent]',
-  '                         [--task REF] [--tier local|free|sub|paid] [--require-provenance]',
+  '                    [--task REF] [--tier local|free|sub|paid] [--reviewed-by WHO]',
+  '                    [--review-verdict approved|changes-requested|commented] [--require-provenance] -- <cmd...>',
+  '       botbadge trailers <role> [--machine M] [provenance flags]',
+  '       botbadge verify [rev] [--strict]',
+  '       botbadge audit [--last N]',
   '       botbadge pause <role|all> | unpause <role|all>',
   '       botbadge log [--role R] [--last N]',
   '       botbadge list | remove <role>',
@@ -126,6 +129,25 @@ export async function main(args: string[], ask: StoreClient = localStore, manife
       console.log(`${t.name}: ${command === 'pause' ? 'paused. It gets no new access until you run botbadge unpause ' + t.agent : 'working again'}`);
     }
     if (command === 'pause') console.log('Access it already has ends within the hour. To stop it on GitHub right away too, open the bot under Settings > GitHub Apps (Installed GitHub Apps) for the account or organization and click Suspend.');
+    return 0;
+  }
+  if (command === 'verify') {
+    const rev = rest[0] && !rest[0].startsWith('--') ? rest[0] : 'HEAD';
+    const flagArgs = rest[0] && !rest[0].startsWith('--') ? rest.slice(1) : rest;
+    const { flags } = options(flagArgs, [], ['--strict']);
+    const report = verifyCommit(rev, process.cwd(), flags.has('--strict'));
+    console.log(JSON.stringify(report, null, 2));
+    return report.ok ? 0 : 1;
+  }
+  if (command === 'audit') {
+    const { values: opts } = options(rest, ['--last']);
+    const all = readLog(path.join(locations().data, 'log.jsonl'));
+    const entries = opts['--last'] ? (() => {
+      const n = Number(opts['--last']);
+      if (!Number.isInteger(n) || n < 1) throw new Error('--last needs a whole number');
+      return all.slice(-n);
+    })() : all;
+    console.log(JSON.stringify(summarizeAudit(entries), null, 2));
     return 0;
   }
   if (command === 'log') {

@@ -21,11 +21,14 @@ Plus `botbadge list` and `botbadge remove <role>`. (`botbadge credential` is int
 Small free extras (Omar okayed Dec 20 2026):
 - Who-ran-it & provenance block: every bot commit gets `Bot-Role: <role>`, `Ran-on: <machine>`, and
   `Engine: <AI tool>` (plus optional `Model`, `Agent`, `Lane`, `Requested-by`, `Requester-kind`
-  [`human|team|system|agent`], `Task`, and `Tier` [`local|free|sub|paid`] trailers when supplied via flags
-  or `BOTBADGE_*` env vars), added by a `prepare-commit-msg` hook (runs even with `--no-verify`). BotBadge's
-  hooks first run the repo's own hooks, so those keep working. `--require-provenance` fails closed when
-  `--requested-by` or `--requester-kind` is missing. `botbadge trailers <role> ...` prints the same trailer
-  block for pull request bodies.
+  [`human|team|system|agent`], `Task`, `Tier` [`local|free|sub|paid`], `Reviewed-by`, and `Review-verdict`
+  [`approved|changes-requested|commented`] trailers when supplied via flags or `BOTBADGE_*` env vars),
+  added by a `prepare-commit-msg` hook (runs even with `--no-verify`). BotBadge's hooks first run the repo's
+  own hooks, so those keep working. `--require-provenance` fails closed when `--requested-by` or
+  `--requester-kind` is missing. `botbadge trailers <role> ...` prints the same trailer block for pull
+  request bodies, `botbadge verify [rev] [--strict]` enforces separation of duties (author/role != reviewer)
+  and required trailers, and `botbadge audit [--last N]` summarizes local `log.jsonl` activity by role,
+  engine, model, requester-kind, and cost tier.
 - Pause switch: `botbadge pause <role|all>` / `unpause`. A paused bot gets no new access; tokens it already has end
   within the hour; it prints how to Suspend the app on GitHub for an instant stop.
 - Activity log: `botbadge log [--role R] [--last N]`. One line per run or refusal in ~/.botbadge/log.jsonl (0600),
