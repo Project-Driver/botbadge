@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BotBadge — Scoped GitHub Bot Identities for AI Coding Agents | Project Driver</title>
+<meta name="description" content="Give every AI coding agent (Codex, Claude, Antigravity, scripts) its own scoped GitHub bot identity. Local, free, fail-closed, with commit attribution and instant pause.">
+<link rel="canonical" href="https://project-driver.com/botbadge">
+
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;800&family=IBM+Plex+Mono:wght@400;600&display=swap">
+<style>
+/* Layout: one column. A short thesis, the four verbs as a strip that lights up with the demo, the terminal as the centrepiece, then a plain note on what is real. */
+:root {
+  --ground: #fbfaf6;
+  --ink: #0e1c2e;
+  --muted: #4a5768;
+  --line: #e5e1d8;
+  --brass: #2d6bf0;
+  --brass-soft: #e6eefe;
+  --term: #0e1c2e;
+  --term-ink: #dfe5ee;
+  --term-dim: #7f8aa0;
+  --term-cmd: #8fb2ff;
+  --term-ok: #7fd3a8;
+  --term-stop: #f08a7a;
+  --dot: rgba(45, 107, 240, .13);
+  --display: "Public Sans", "Segoe UI", system-ui, sans-serif;
+  --body: "Public Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ground: #0e1c2e; --ink: #f3f1ea; --muted: #b4bfcd; --line: #24384f;
+    --brass: #5b8cff; --brass-soft: #1b2f4d; --term: #081322; --dot: rgba(120, 160, 255, .14);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --ground: #0e1c2e; --ink: #f3f1ea; --muted: #b4bfcd; --line: #24384f;
+  --brass: #5b8cff; --brass-soft: #1b2f4d; --term: #081322; --dot: rgba(120, 160, 255, .14);
+  color-scheme: dark;
+}
+html { height: 100%; }
+body { background: var(--ground); color: var(--ink); font: 400 1rem/1.6 var(--body); min-height: 100%; }
+#field { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+.wrap { position: relative; z-index: 1; max-width: 64rem; margin: 0 auto; padding-block: 2.5rem 3rem;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 1.75rem; }
+.eyebrow { font: 600 .75rem/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--brass); }
+h1 { font: 800 clamp(2rem, 5.5vw, 3.6rem)/1.02 var(--display); letter-spacing: -.02em; margin: .5rem 0 .75rem; text-wrap: balance; }
+.lede { max-width: 40rem; color: var(--muted); margin: 0; font-size: 1.05rem; }
+.verbs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; list-style: none; margin: 0; padding: 0; }
+.verb { border: 1px solid var(--line); border-radius: 10px; padding: .7rem .85rem; background: color-mix(in srgb, var(--ground) 80%, transparent);
+  transition: border-color .3s, background .3s, transform .3s; min-width: 0; }
+.verb b { display: block; font: 800 1.05rem/1.2 var(--display); }
+.verb span { display: block; font-size: .82rem; color: var(--muted); line-height: 1.35; margin-top: .2rem; }
+.verb.on { border-color: var(--brass); background: var(--brass-soft); transform: translateY(-2px); }
+.term { background: var(--term); color: var(--term-ink); border-radius: 14px; overflow: hidden;
+  box-shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 24px 60px -28px rgba(10, 16, 30, .55); }
+.bar { display: flex; align-items: center; gap: .75rem; padding: .6rem .9rem; border-bottom: 1px solid rgba(255,255,255,.07); flex-wrap: wrap; }
+.dots { display: flex; gap: .35rem; }
+.dots i { width: .65rem; height: .65rem; border-radius: 50%; background: #2c3548; display: block; }
+.bar .where { font: 400 .78rem/1 var(--mono); color: var(--term-dim); flex: 1; min-width: 0; }
+.controls { display: flex; gap: .4rem; }
+button { font: 600 .8rem/1 var(--mono); color: var(--term-ink); background: #1f2839; border: 1px solid #333e55; border-radius: 7px;
+  padding: .5rem .8rem; cursor: pointer; }
+button:hover { border-color: var(--term-cmd); }
+button:focus-visible { outline: 2px solid var(--term-cmd); outline-offset: 2px; }
+.screen { margin: 0; padding: 1rem 1.1rem 1.3rem; font: 400 .84rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  min-height: 24rem; max-height: 34rem; overflow-y: auto; }
+.screen .p { color: var(--term-ok); }
+.screen .c { color: var(--term-cmd); }
+.screen .o { color: var(--term-ink); }
+.screen .stop { color: var(--term-stop); }
+.screen .hi { color: #ffffff; font-weight: 600; }
+.screen .dim { color: var(--term-dim); }
+.caret { display: inline-block; width: .55em; height: 1.05em; background: var(--term-cmd); vertical-align: -.15em; animation: blink 1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.note { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem 2rem; color: var(--muted); font-size: .9rem; }
+.note h2 { font: 700 1rem/1.3 var(--display); color: var(--ink); margin: 0 0 .25rem; }
+.note p { margin: 0; max-width: 34rem; }
+code { font-family: var(--mono); font-size: .88em; }
+@media (max-width: 640px) { .verbs { grid-template-columns: repeat(2, minmax(0, 1fr)); } .screen { font-size: .76rem; min-height: 20rem; } }
+@media (prefers-reduced-motion: reduce) { .verb, .caret { transition: none; animation: none; } }
+</style>
+</head>
+<body>
+
+<canvas id="field" aria-hidden="true"></canvas>
+<main class="wrap">
+  <header>
+    <div class="eyebrow">BotBadge · live demo</div>
+    <h1>Name it. Fence it. Track it. Stop it.</h1>
+    <p class="lede">Every AI coding agent gets its own GitHub identity, limited to the repos and jobs you allow, with a record of everything it does. Free, local, open source (MIT). <a href="https://github.com/Project-Driver/botbadge" style="color:var(--brass);font-weight:600;text-decoration:none;">View on GitHub &rarr;</a></p>
+  </header>
+
+  <ol class="verbs" id="verbs">
+    <li class="verb" data-verb="name"><b>Name it</b><span>Three bots, named by their job</span></li>
+    <li class="verb" data-verb="fence"><b>Fence it</b><span>Each one gets only its job's access</span></li>
+    <li class="verb" data-verb="track"><b>Track it</b><span>Who did it, on which machine, with which AI</span></li>
+    <li class="verb" data-verb="stop"><b>Stop it</b><span>Pause one bot without touching the rest</span></li>
+  </ol>
+
+  <section class="term" aria-label="Terminal demo">
+    <div class="bar">
+      <div class="dots"><i></i><i></i><i></i></div>
+      <div class="where">omar@mammoth: ~/relay</div>
+      <div class="controls">
+        <button id="play" type="button">▶ Play</button>
+        <button id="skip" type="button">Show all</button>
+      </div>
+    </div>
+    <pre class="screen" id="screen" aria-live="polite"></pre>
+  </section>
+
+  <section class="note">
+    <div>
+      <h2>What's real here</h2>
+      <p>Every line was produced by the actual BotBadge code and real git on Mammoth on Dec 20, 2026 (long lines trimmed to fit). GitHub itself is simulated because the three bots haven't been created on GitHub yet. The app IDs and keys are stand-ins.</p>
+    </div>
+    <div>
+      <h2>What to look for</h2>
+      <p>The commit is signed <code>relay-software-engineer[bot]</code>, not Omar, and carries <code>Ran-on</code> and <code>Engine</code> lines. After the pause, the same bot is refused, and the log records both runs.</p>
+    </div>
+    <div>
+      <h2>Next</h2>
+      <p>Once the bots are created on GitHub, this becomes a real screen recording: a pull request opening under "Relay™ Software Engineer".</p>
+    </div>
+  </section>
+</main>
+
+<script>
+const STEPS = [
+  { verb: ['name', 'fence'], cmd: 'botbadge setup --product Relay --org project-driver',
+    out: [['hi', 'Relay Software Engineer'], ['o', ' | role=software-engineer | machine=mammoth | app id=1101\n  access=contents:write,pull_requests:write\n'],
+          ['hi', 'Relay Code Reviewer'], ['o', ' | role=code-reviewer | machine=mammoth | app id=1102\n  access=contents:read,pull_requests:write\n'],
+          ['hi', 'Relay Release Engineer'], ['o', ' | role=release-engineer | machine=mammoth | app id=1103\n  access=contents:write,pull_requests:write,checks:read,statuses:read']] },
+  { verb: ['track'], cmd: 'botbadge run software-engineer --engine Codex -- git commit -m "Require email on the lead form"', out: [] },
+  { verb: ['track'], cmd: 'git log -1',
+    out: [['o', 'commit ebeda3a\nAuthor: '], ['hi', 'relay-software-engineer[bot]'], ['o', '\n\n    Require email on the lead form\n\n    '], ['hi', 'Ran-on: MAMMOTH\n    Engine: Codex']] },
+  { verb: ['stop'], cmd: 'botbadge pause software-engineer',
+    out: [['o', 'Relay Software Engineer: paused. It gets no new access until you run botbadge unpause software-engineer\n'],
+          ['dim', 'Access it already has ends within the hour. To stop it on GitHub right away too, open the bot under Settings > GitHub Apps and click Suspend.']] },
+  { verb: ['stop'], cmd: 'botbadge run software-engineer -- git push',
+    out: [['stop', 'botbadge: Relay Software Engineer is paused. Run botbadge unpause software-engineer to let it work again.']] },
+  { verb: ['track'], cmd: 'botbadge log',
+    out: [['o', '12/20/2026, 7:29:39 AM | software-engineer | project-driver/relay | '], ['p', 'ok'], ['o', ' | git commit -m Require email on the lead form\n12/20/2026, 7:29:39 AM | software-engineer | project-driver/relay | '], ['stop', 'refused: Relay Software Engineer is paused.'], ['o', ' | git push']] },
+];
+const screen = document.getElementById('screen');
+const playBtn = document.getElementById('play');
+const skipBtn = document.getElementById('skip');
+const verbs = [...document.querySelectorAll('.verb')];
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let run = 0;
+
+const span = (cls, text) => { const s = document.createElement('span'); s.className = cls; s.textContent = text; return s; };
+const light = (list) => verbs.forEach(v => v.classList.toggle('on', list.includes(v.dataset.verb)));
+const prompt = () => span('p', '$ ');
+
+function renderAll() {
+  run++;
+  screen.textContent = '';
+  for (const st of STEPS) {
+    screen.append(prompt(), span('c', st.cmd + '\n'));
+    for (const [cls, text] of st.out) screen.append(span(cls, text));
+    if (st.out.length) screen.append('\n');
+    screen.append('\n');
+  }
+  screen.append(prompt(), span('caret', ''));
+  light([]);
+  playBtn.textContent = '▶ Play';
+}
+const wait = (ms, id) => new Promise((res, rej) => setTimeout(() => (id === run ? res() : rej()), reduce ? 0 : ms));
+
+async function play() {
+  const id = ++run;
+  playBtn.textContent = '↻ Replay';
+  screen.textContent = '';
+  try {
+    for (const st of STEPS) {
+      light(st.verb);
+      screen.append(prompt());
+      const cmd = span('c', '');
+      const caret = span('caret', '');
+      screen.append(cmd, caret);
+      for (const ch of st.cmd) { cmd.textContent += ch; await wait(24, id); }
+      caret.remove();
+      cmd.textContent += '\n';
+      await wait(380, id);
+      for (const [cls, text] of st.out) { screen.append(span(cls, text)); screen.scrollTop = screen.scrollHeight; await wait(160, id); }
+      if (st.out.length) screen.append('\n');
+      screen.append('\n');
+      screen.scrollTop = screen.scrollHeight;
+      await wait(1100, id);
+    }
+    screen.append(prompt(), span('caret', ''));
+    light([]);
+  } catch { /* a newer run took over */ }
+}
+playBtn.addEventListener('click', play);
+skipBtn.addEventListener('click', renderAll);
+renderAll();
+
+// Background: a quiet field of badge-shaped outlines that drift slowly and brighten as they pass.
+(() => {
+  const c = document.getElementById('field');
+  const ctx = c.getContext('2d');
+  let w, h, dpr, marks = [];
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  function size() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = c.clientWidth; h = c.clientHeight;
+    c.width = w * dpr; c.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const n = Math.round((w * h) / 26000);
+    marks = Array.from({ length: n }, () => ({ x: Math.random() * w, y: Math.random() * h, s: 7 + Math.random() * 9, v: .08 + Math.random() * .18, p: Math.random() * Math.PI * 2 }));
+  }
+  function badge(x, y, s) {
+    ctx.beginPath();
+    ctx.moveTo(x, y - s);
+    ctx.lineTo(x + s * .8, y - s * .55);
+    ctx.lineTo(x + s * .8, y + s * .2);
+    ctx.quadraticCurveTo(x + s * .8, y + s * .8, x, y + s);
+    ctx.quadraticCurveTo(x - s * .8, y + s * .8, x - s * .8, y + s * .2);
+    ctx.lineTo(x - s * .8, y - s * .55);
+    ctx.closePath();
+  }
+  function frame(t) {
+    ctx.clearRect(0, 0, w, h);
+    const dot = css('--dot'), brass = css('--brass');
+    for (const m of marks) {
+      if (!reduce) { m.y -= m.v; if (m.y < -20) { m.y = h + 20; m.x = Math.random() * w; } }
+      const glow = Math.max(0, Math.sin(t / 2600 + m.p));
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = glow > .92 ? brass : dot;
+      ctx.globalAlpha = glow > .92 ? (glow - .92) * 6 : 1;
+      badge(m.x, m.y, m.s);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    if (!reduce) requestAnimationFrame(frame);
+  }
+  size();
+  addEventListener('resize', size);
+  requestAnimationFrame(frame);
+})();
+</script>
+
+</body>
+</html>
