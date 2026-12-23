@@ -12,6 +12,8 @@ import { locations } from '../src/paths.js';
 import { Store, withLock, type Token, type Request } from '../src/store.js';
 import type { StoreClient } from '../src/client.js';
 import { botEnvironment, credential, formatTrailers, readLog, repoFromRemote, runBot, summarizeAudit, validateProvenance, verifyCommit } from '../src/run.js';
+import { generateBadge, BOTBADGE_URL } from '../src/badge.js';
+import { formatDoctorReport, runDoctor } from '../src/doctor.js';
 import { main } from '../src/index.js';
 
 process.env.BOTBADGE_HOME = mkdtempSync(path.join(os.tmpdir(), 'botbadge-home-'));
@@ -560,4 +562,169 @@ test('reviewed-by trailers, separation-of-duties verify, and audit summary', asy
     assert.equal(summary.byTier['free'], 2);
     assert.equal(summary.byRequesterKind['team'], 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('botbadge doctor: healthy repo and 0600 store pass and never leak key material', async () => {
+  const dir = temp();
+  try {
+    const repo = path.join(dir, 'repo');
+    const dataDir = path.join(dir, 'home');
+    mkdirSync(repo);
+    mkdirSync(dataDir, { mode: 0o700 });
+    const git = (args: string[]) => assert.equal(spawnSync('git', args, { cwd: repo, encoding: 'utf8' }).status, 0);
+    git(['init', '--quiet']);
+    writeFileSync(path.join(repo, '.git', 'hooks', 'prepare-commit-msg'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+    const key = Buffer.alloc(32, 9);
+    const store = new Store(dataDir, key, mockApi(Date.now, []));
+    await store.handle(registration);
+    writeFileSync(path.join(dataDir, 'log.jsonl'), '', { mode: 0o600 });
+
+    const report = runDoctor({
+      cwd: repo,
+      dataDir,
+      nodeVersion: '22.12.0',
+      platform: 'linux',
+      checkKeychain: () => 'present',
+    });
+    assert.equal(report.ok, true);
+    assert.equal(report.summary.fail, 0);
+    assert.equal(report.summary.warn, 0);
+    assert.equal(report.roles.length, 1);
+    assert.equal(report.roles[0].role, 'software-engineer');
+    assert.equal(report.roles[0].paused, false);
+    assert.equal(report.roles[0].hasEncryptedKey, true);
+
+    const rawAgents = readFileSync(path.join(dataDir, 'agents.json'), 'utf8');
+    const encryptedVal = (JSON.parse(rawAgents) as { encrypted: string }[])[0].encrypted;
+    const textOut = formatDoctorReport(report);
+    const jsonOut = JSON.stringify(report);
+    for (const out of [textOut, jsonOut]) {
+      assert.ok(!out.includes('PRIVATE KEY'));
+      assert.ok(!out.includes(encryptedVal));
+      assert.ok(!out.includes(key.toString('base64')));
+      assert.ok(!out.includes(key.toString('hex')));
+    }
+    assert.match(textOut, /\[PASS\] Node\.js version/);
+    assert.match(textOut, /\[PASS\] Repo prepare-commit-msg hook/);
+    assert.match(textOut, /\[PASS\] Data directory permissions/);
+    assert.match(textOut, /software-engineer \| Relay Software Engineer/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('botbadge doctor: catches insecure permissions, paused roles, non-exec hook, old node, and repo credential leaks', async () => {
+  const dir = temp();
+  try {
+    const repo = path.join(dir, 'repo');
+    const dataDir = path.join(dir, 'home');
+    mkdirSync(repo);
+    mkdirSync(dataDir, { mode: 0o755 });
+    const git = (args: string[]) => assert.equal(spawnSync('git', args, { cwd: repo, encoding: 'utf8' }).status, 0);
+    git(['init', '--quiet']);
+    git(['config', 'http.https://github.com/.extraHeader', 'AUTHORIZATION: basic human']);
+    writeFileSync(path.join(repo, '.git', 'hooks', 'prepare-commit-msg'), '#!/bin/sh\nexit 0\n', { mode: 0o644 });
+
+    const key = Buffer.alloc(32, 3);
+    const store = new Store(dataDir, key, mockApi(Date.now, []));
+    await store.handle(registration);
+    await store.handle({ type: 'pause', agent: 'software-engineer', paused: true });
+    // Deliberately make agents.json world-readable and add a 0600 fallback key file + stale lock
+    const { chmodSync } = await import('node:fs');
+    chmodSync(dataDir, 0o755);
+    chmodSync(path.join(dataDir, 'agents.json'), 0o644);
+    writeFileSync(path.join(dataDir, 'key'), key, { mode: 0o600 });
+    writeFileSync(path.join(dataDir, 'botbadge.lock'), '999999999 dead', { mode: 0o600 });
+
+    const report = runDoctor({
+      cwd: repo,
+      dataDir,
+      nodeVersion: '18.20.0',
+      platform: 'linux',
+    });
+    assert.equal(report.ok, false);
+    const byId = new Map(report.checks.map(c => [c.id, c]));
+    assert.equal(byId.get('node')?.status, 'fail');
+    assert.equal(byId.get('repo-hooks')?.status, 'warn');
+    assert.match(byId.get('repo-hooks')?.fix ?? '', /chmod \+x/);
+    assert.equal(byId.get('repo-credentials')?.status, 'fail');
+    assert.equal(byId.get('home-permissions')?.status, 'fail');
+    assert.match(byId.get('home-permissions')?.fix ?? '', /chmod 700.*chmod 600/);
+    assert.equal(byId.get('key-storage')?.status, 'warn');
+    assert.equal(byId.get('roles')?.status, 'warn');
+    assert.match(byId.get('roles')?.detail ?? '', /1 paused: software-engineer/);
+    assert.match(formatDoctorReport(report), /PAUSED/);
+
+    // Never leaks the fallback key bytes
+    const combined = JSON.stringify(report) + formatDoctorReport(report);
+    assert.ok(!combined.includes(key.toString('base64')));
+    assert.ok(!combined.includes(key.toString('hex')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+test('botbadge doctor CLI: supports --json, exits non-zero on failure, rejects bad flags', async () => {
+  const dir = temp();
+  const prevHome = process.env.BOTBADGE_HOME;
+  try {
+    mkdirSync(path.join(dir, 'home'), { mode: 0o700 });
+    process.env.BOTBADGE_HOME = path.join(dir, 'home');
+    const out: string[] = [];
+    const orig = console.log;
+    console.log = (...a: unknown[]) => out.push(a.join(' '));
+    try {
+      const code = await main(['doctor', '--json']);
+      assert.equal(code, 0);
+      const parsed = JSON.parse(out.join('\n')) as { ok: boolean; checks: { id: string }[] };
+      assert.equal(parsed.ok, true);
+      assert.ok(parsed.checks.some(c => c.id === 'node'));
+      assert.ok(parsed.checks.some(c => c.id === 'git'));
+
+      out.length = 0;
+      const textCode = await main(['doctor']);
+      assert.equal(textCode, 0);
+      assert.match(out.join('\n'), /BotBadge Doctor/);
+    } finally { console.log = orig; }
+
+    await assert.rejects(main(['doctor', '--bogus']), /Invalid option/);
+  } finally {
+    if (prevHome === undefined) delete process.env.BOTBADGE_HOME;
+    else process.env.BOTBADGE_HOME = prevHome;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+test('botbadge badge: generates Shields.io markdown and HTML badges for default and role-specific targets', async () => {
+  const def = generateBadge();
+  assert.equal(def.label, 'Verified AI Provenance');
+  assert.equal(def.message, 'BotBadge');
+  assert.equal(def.style, 'flat');
+  assert.equal(def.format, 'md');
+  assert.equal(def.linkUrl, BOTBADGE_URL);
+  assert.equal(def.imageUrl, 'https://img.shields.io/badge/Verified%20AI%20Provenance-BotBadge-2d6bf0?style=flat');
+  assert.equal(def.snippet, `[![Verified AI Provenance - BotBadge](https://img.shields.io/badge/Verified%20AI%20Provenance-BotBadge-2d6bf0?style=flat)](${BOTBADGE_URL})`);
+
+  const reviewer = generateBadge('code-reviewer', 'for-the-badge', 'html');
+  assert.equal(reviewer.role, 'code-reviewer');
+  assert.equal(reviewer.message, 'BotBadge: Code Reviewer');
+  assert.equal(reviewer.color, '1e9e6a');
+  assert.equal(reviewer.imageUrl, 'https://img.shields.io/badge/Verified%20AI%20Provenance-BotBadge%3A%20Code%20Reviewer-1e9e6a?style=for-the-badge');
+  assert.equal(reviewer.snippet, `<a href="${BOTBADGE_URL}"><img src="${reviewer.imageUrl}" alt="Verified AI Provenance - BotBadge (Code Reviewer)"></a>`);
+
+  const release = generateBadge('release-engineer', 'flat', 'md');
+  assert.equal(release.color, '0b1f3f');
+  assert.match(release.snippet, /Release%20Engineer/);
+
+  const out: string[] = [];
+  const orig = console.log;
+  console.log = (...a: unknown[]) => out.push(a.join(' '));
+  try {
+    assert.equal(await main(['badge']), 0);
+    assert.equal(out[0], def.snippet);
+    out.length = 0;
+    assert.equal(await main(['badge', 'code-reviewer', '--style', 'for-the-badge', '--format', 'html']), 0);
+    assert.equal(out[0], reviewer.snippet);
+    out.length = 0;
+    assert.equal(await main(['badge', '--style', 'for-the-badge']), 0);
+    assert.match(out[0], /\?style=for-the-badge\)\]\(https:\/\/project-driver\.com\/botbadge\/\)$/);
+  } finally { console.log = orig; }
+
+  assert.throws(() => generateBadge('unknown-role'), /Unknown role/);
+  assert.throws(() => generateBadge(undefined, 'plastic'), /Invalid --style/);
+  assert.throws(() => generateBadge(undefined, 'flat', 'svg'), /Invalid --format/);
+  await assert.rejects(main(['badge', 'software-engineer', '--bogus', '1']), /Invalid option/);
 });
