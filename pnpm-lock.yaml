@@ -8,6 +8,15 @@ importers:
 
   .: {}
 
+  packages/app:
+    devDependencies:
+      '@types/node':
+        specifier: ^20.19.0
+        version: 20.19.43
+      typescript:
+        specifier: ^5.9.0
+        version: 5.9.3
+
   packages/cli:
     dependencies:
       '@botbadge/onboard':

@@ -1,0 +1,243 @@
+// Minimal GitHub REST API client for the BotBadge Companion App (fetch-only, zero runtime deps).
+import { base64ToBytes } from './crypto.js';
+import type { CheckRunOutput, PullRequestFile } from './policy.js';
+import type { CommitSummary, ReviewSummary } from './provenance.js';
+
+export const CHECK_RUN_NAME = 'BotBadge Provenance';
+
+const MANAGED_LABEL_PREFIXES = ['by: ', 'engine: ', 'model: ', 'from: '] as const;
+const FORBIDDEN_LABEL_PATTERNS = [
+  /^ready[-_ ]to[-_ ]merge$/i,
+  /^do[-_ ]not[-_ ]merge$/i,
+  /^hold$/i,
+  /^merge$/i,
+  /^automerge$/i,
+  /^auto[-_ ]merge$/i,
+];
+
+const textDecoder = new TextDecoder();
+
+export interface GitHubApiOptions {
+  apiBase?: string;
+  fetchImpl?: typeof fetch;
+}
+
+export interface UpsertCheckRunParams {
+  headSha: string;
+  conclusion: 'success' | 'failure' | 'neutral' | 'action_required';
+  output: CheckRunOutput;
+  name?: string;
+  detailsUrl?: string;
+}
+
+export interface GitHubApiClient {
+  fetchPolicyFile(owner: string, repo: string, ref: string): Promise<string | null>;
+  listPullRequestFiles(owner: string, repo: string, pullNumber: number): Promise<PullRequestFile[]>;
+  listPullRequestCommits(owner: string, repo: string, pullNumber: number): Promise<CommitSummary[]>;
+  listPullRequestReviews(owner: string, repo: string, pullNumber: number): Promise<ReviewSummary[]>;
+  upsertCheckRun(owner: string, repo: string, params: UpsertCheckRunParams): Promise<{ id: number }>;
+  addAutoLabels(
+    owner: string,
+    repo: string,
+    issueNumber: number,
+    desiredLabels: string[],
+    existingLabels?: string[],
+  ): Promise<string[]>;
+}
+
+export function isManagedBotBadgeLabel(label: string): boolean {
+  const trimmed = label.trim();
+  if (!trimmed) return false;
+  if (FORBIDDEN_LABEL_PATTERNS.some((re) => re.test(trimmed))) return false;
+  return MANAGED_LABEL_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+export function createGitHubApi(
+  token: string,
+  options: GitHubApiOptions = {},
+): GitHubApiClient {
+  const apiBase = (options.apiBase ?? 'https://api.github.com').replace(/\/+$/, '');
+  const fetchImpl = options.fetchImpl ?? fetch;
+
+  async function requestJson<T>(
+    method: 'GET' | 'POST' | 'PATCH',
+    path: string,
+    body?: unknown,
+    allow404 = false,
+  ): Promise<T | null> {
+    const resp = await fetchImpl(`${apiBase}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'botbadge-app/0.1.0',
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+
+    if (allow404 && resp.status === 404) {
+      return null;
+    }
+    if (!resp.ok) {
+      throw new Error(`GitHub API ${method} ${path} failed (HTTP ${resp.status})`);
+    }
+    return (await resp.json()) as T;
+  }
+
+  return {
+    async fetchPolicyFile(owner, repo, ref) {
+      const data = await requestJson<{ content?: string; encoding?: string; type?: string }>(
+        'GET',
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/.github/botbadge.yml?ref=${encodeURIComponent(ref)}`,
+        undefined,
+        true,
+      );
+      if (!data || data.type !== 'file' || typeof data.content !== 'string') {
+        return null;
+      }
+      if (data.encoding === 'base64') {
+        return textDecoder.decode(base64ToBytes(data.content));
+      }
+      return data.content;
+    },
+
+    async listPullRequestFiles(owner, repo, pullNumber) {
+      const out: PullRequestFile[] = [];
+      for (let page = 1; page <= 3; page++) {
+        const items = await requestJson<
+          Array<{ filename: string; additions?: number; deletions?: number }>
+        >(
+          'GET',
+          `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${pullNumber}/files?per_page=100&page=${page}`,
+        );
+        if (!items || items.length === 0) break;
+        for (const item of items) {
+          out.push({
+            filename: item.filename,
+            additions: typeof item.additions === 'number' ? item.additions : 0,
+            deletions: typeof item.deletions === 'number' ? item.deletions : 0,
+          });
+        }
+        if (items.length < 100) break;
+      }
+      return out;
+    },
+
+    async listPullRequestCommits(owner, repo, pullNumber) {
+      const out: CommitSummary[] = [];
+      for (let page = 1; page <= 3; page++) {
+        const items = await requestJson<
+          Array<{
+            sha?: string;
+            commit?: { message?: string; author?: { name?: string } };
+            author?: { login?: string; type?: string } | null;
+          }>
+        >(
+          'GET',
+          `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${pullNumber}/commits?per_page=100&page=${page}`,
+        );
+        if (!items || items.length === 0) break;
+        for (const item of items) {
+          out.push({
+            sha: item.sha,
+            message: item.commit?.message ?? '',
+            authorLogin: item.author?.login ?? null,
+            authorType: item.author?.type ?? null,
+            authorName: item.commit?.author?.name ?? null,
+          });
+        }
+        if (items.length < 100) break;
+      }
+      return out;
+    },
+
+    async listPullRequestReviews(owner, repo, pullNumber) {
+      const out: ReviewSummary[] = [];
+      for (let page = 1; page <= 3; page++) {
+        const items = await requestJson<
+          Array<{
+            user?: { login?: string; type?: string } | null;
+            state?: string;
+            submitted_at?: string;
+          }>
+        >(
+          'GET',
+          `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${pullNumber}/reviews?per_page=100&page=${page}`,
+        );
+        if (!items || items.length === 0) break;
+        for (const item of items) {
+          if (!item.user?.login || !item.state) continue;
+          out.push({
+            userLogin: item.user.login,
+            userType: item.user.type ?? null,
+            state: item.state,
+            submittedAt: item.submitted_at,
+          });
+        }
+        if (items.length < 100) break;
+      }
+      return out;
+    },
+
+    async upsertCheckRun(owner, repo, params) {
+      const name = params.name ?? CHECK_RUN_NAME;
+      const existing = await requestJson<{
+        check_runs?: Array<{ id: number; name: string }>;
+      }>(
+        'GET',
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(params.headSha)}/check-runs?check_name=${encodeURIComponent(name)}`,
+      );
+
+      const payload: Record<string, unknown> = {
+        name,
+        head_sha: params.headSha,
+        status: 'completed',
+        conclusion: params.conclusion,
+        completed_at: new Date().toISOString(),
+        output: {
+          title: params.output.title,
+          summary: params.output.summary,
+          text: params.output.text,
+        },
+      };
+      if (params.detailsUrl) {
+        payload.details_url = params.detailsUrl;
+      }
+
+      const match = existing?.check_runs?.find((r) => r.name === name);
+      if (match) {
+        const updated = await requestJson<{ id: number }>(
+          'PATCH',
+          `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/check-runs/${match.id}`,
+          payload,
+        );
+        return { id: updated?.id ?? match.id };
+      }
+
+      const created = await requestJson<{ id: number }>(
+        'POST',
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/check-runs`,
+        payload,
+      );
+      return { id: created?.id ?? 0 };
+    },
+
+    async addAutoLabels(owner, repo, issueNumber, desiredLabels, existingLabels = []) {
+      const existingSet = new Set(existingLabels.map((l) => l.trim().toLowerCase()));
+      const safeToAdd = desiredLabels
+        .filter((l) => isManagedBotBadgeLabel(l))
+        .filter((l) => !existingSet.has(l.trim().toLowerCase()));
+
+      if (safeToAdd.length === 0) return [];
+
+      await requestJson(
+        'POST',
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${issueNumber}/labels`,
+        { labels: safeToAdd },
+      );
+      return safeToAdd;
+    },
+  };
+}

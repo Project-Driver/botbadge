@@ -7,7 +7,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "pnpm --filter @botbadge/onboard build && pnpm --filter @botbadge/cli build",
-    "test": "pnpm --filter @botbadge/onboard test && pnpm --filter @botbadge/cli test"
+    "build": "pnpm --filter @botbadge/onboard build && pnpm --filter @botbadge/cli build && pnpm --filter @botbadge/app build",
+    "test": "pnpm --filter @botbadge/onboard test && pnpm --filter @botbadge/cli test && pnpm --filter @botbadge/app test"
   }
 }
