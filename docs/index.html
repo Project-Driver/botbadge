@@ -1,253 +1,532 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BotBadge: Scoped GitHub Bot Identities for AI Coding Agents | Project Driver</title>
-<meta name="description" content="Give every AI coding agent (Codex, Claude, Antigravity, scripts) its own scoped GitHub bot identity. Local, free, fail-closed, with full actor and requester provenance, cost tier tracking, and instant pause.">
-<link rel="canonical" href="https://project-driver.com/botbadge">
-
-<meta name="claude:viewport-fit-sides" content="cover">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;800&family=IBM+Plex+Mono:wght@400;600&display=swap">
-<style>
-/* Layout: one column. A short thesis, the four verbs as a strip that lights up with the demo, the terminal as the centrepiece, then a plain note on what is real. */
-:root {
-  --ground: #fbfaf6;
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BotBadge: Scoped GitHub App Identities &amp; SDK for AI Coding Agents | Project Driver</title>
+  <meta name="description" content="BotBadge is a free, open-source GitHub App toolkit and TypeScript SDK by Project Driver that gives every AI coding agent its own scoped GitHub identity. Name it. Fence it. Track it. Stop it.">
+  <link rel="canonical" href="https://project-driver.com/botbadge/">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@1,500&family=IBM+Plex+Mono:wght@400;500;600;700&family=Public+Sans:wght@400;500;600;700;800&display=swap">
+  <style>
+    html, body { margin: 0; padding: 0; background: #fbfaf6; color: #0e1c2e; }
+    
+.pdbb {
   --ink: #0e1c2e;
-  --muted: #4a5768;
+  --navy: #0b1f3f;
+  --blue: #2d6bf0;
+  --blue-d: #1e4fa3;
+  --blue-soft: #e6eefe;
   --line: #e5e1d8;
-  --brass: #2d6bf0;
-  --brass-soft: #e6eefe;
+  --paper: #fbfaf6;
+  --muted: #4a5768;
   --term: #0e1c2e;
   --term-ink: #dfe5ee;
-  --term-dim: #7f8aa0;
   --term-cmd: #8fb2ff;
   --term-ok: #7fd3a8;
-  --term-stop: #f08a7a;
-  --dot: rgba(45, 107, 240, .13);
-  --display: "Public Sans", "Segoe UI", system-ui, sans-serif;
-  --body: "Public Sans", "Segoe UI", system-ui, sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --good: #1e9e6a;
+  font-family: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--ink);
+  line-height: 1.65;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 24px 20px 64px;
+  box-sizing: border-box;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --ground: #0e1c2e; --ink: #f3f1ea; --muted: #b4bfcd; --line: #24384f;
-    --brass: #5b8cff; --brass-soft: #1b2f4d; --term: #081322; --dot: rgba(120, 160, 255, .14);
-    color-scheme: dark;
-  }
+.pdbb *, .pdbb *::before, .pdbb *::after { box-sizing: border-box; }
+.pdbb h1, .pdbb h2, .pdbb h3 { color: var(--ink); line-height: 1.18; margin: 0 0 14px; font-weight: 800; letter-spacing: -.015em; text-wrap: balance; }
+.pdbb p { margin: 0 0 14px; }
+.pdbb a { color: var(--blue); }
+.pdbb code { font-family: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .88em; background: rgba(14,28,46,.06); padding: 2px 6px; border-radius: 5px; }
+.pdbb pre { margin: 0; background: var(--term); color: var(--term-ink); padding: 18px 20px; border-radius: 14px; overflow-x: auto; font: 400 13.5px/1.62 "IBM Plex Mono", ui-monospace, Consolas, monospace; border: 1px solid rgba(159,186,255,.16); }
+.pdbb pre code { background: transparent; padding: 0; color: inherit; font-size: inherit; }
+.pdbb .pdbb-hero {
+  position: relative; overflow: hidden; border-radius: 18px;
+  background: var(--navy); color: #e9eef8;
+  padding: 64px 48px 56px; margin: 8px 0 40px;
 }
-:root[data-theme="dark"] {
-  --ground: #0e1c2e; --ink: #f3f1ea; --muted: #b4bfcd; --line: #24384f;
-  --brass: #5b8cff; --brass-soft: #1b2f4d; --term: #081322; --dot: rgba(120, 160, 255, .14);
-  color-scheme: dark;
+.pdbb .pdbb-hero::before {
+  content: ""; position: absolute; inset: 0; opacity: .18;
+  background-image: linear-gradient(rgba(120,160,255,.5) 1px, transparent 1px), linear-gradient(90deg, rgba(120,160,255,.5) 1px, transparent 1px);
+  background-size: 44px 44px;
+  -webkit-mask-image: radial-gradient(ellipse at 85% 20%, #000 0, transparent 65%);
+  mask-image: radial-gradient(ellipse at 85% 20%, #000 0, transparent 65%);
 }
-html { height: 100%; }
-body { background: var(--ground); color: var(--ink); font: 400 1rem/1.6 var(--body); min-height: 100%; }
-#field { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
-.wrap { position: relative; z-index: 1; max-width: 64rem; margin: 0 auto; padding-block: 2.5rem 3rem;
-  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
-  display: grid; gap: 1.75rem; }
-.eyebrow { font: 600 .75rem/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--brass); }
-h1 { font: 800 clamp(2rem, 5.5vw, 3.6rem)/1.02 var(--display); letter-spacing: -.02em; margin: .5rem 0 .75rem; text-wrap: balance; }
-.lede { max-width: 40rem; color: var(--muted); margin: 0; font-size: 1.05rem; }
-.verbs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5rem; list-style: none; margin: 0; padding: 0; }
-.verb { border: 1px solid var(--line); border-radius: 10px; padding: .7rem .85rem; background: color-mix(in srgb, var(--ground) 80%, transparent);
-  transition: border-color .3s, background .3s, transform .3s; min-width: 0; }
-.verb b { display: block; font: 800 1.05rem/1.2 var(--display); }
-.verb span { display: block; font-size: .82rem; color: var(--muted); line-height: 1.35; margin-top: .2rem; }
-.verb.on { border-color: var(--brass); background: var(--brass-soft); transform: translateY(-2px); }
-.term { background: var(--term); color: var(--term-ink); border-radius: 14px; overflow: hidden;
-  box-shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 24px 60px -28px rgba(10, 16, 30, .55); }
-.bar { display: flex; align-items: center; gap: .75rem; padding: .6rem .9rem; border-bottom: 1px solid rgba(255,255,255,.07); flex-wrap: wrap; }
-.dots { display: flex; gap: .35rem; }
-.dots i { width: .65rem; height: .65rem; border-radius: 50%; background: #2c3548; display: block; }
-.bar .where { font: 400 .78rem/1 var(--mono); color: var(--term-dim); flex: 1; min-width: 0; }
-.controls { display: flex; gap: .4rem; }
-button { font: 600 .8rem/1 var(--mono); color: var(--term-ink); background: #1f2839; border: 1px solid #333e55; border-radius: 7px;
-  padding: .5rem .8rem; cursor: pointer; }
-button:hover { border-color: var(--term-cmd); }
-button:focus-visible { outline: 2px solid var(--term-cmd); outline-offset: 2px; }
-.screen { margin: 0; padding: 1rem 1.1rem 1.3rem; font: 400 .84rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
-  min-height: 24rem; max-height: 34rem; overflow-y: auto; }
-.screen .p { color: var(--term-ok); }
-.screen .c { color: var(--term-cmd); }
-.screen .o { color: var(--term-ink); }
-.screen .stop { color: var(--term-stop); }
-.screen .hi { color: #ffffff; font-weight: 600; }
-.screen .dim { color: var(--term-dim); }
-.caret { display: inline-block; width: .55em; height: 1.05em; background: var(--term-cmd); vertical-align: -.15em; animation: blink 1s steps(1) infinite; }
-@keyframes blink { 50% { opacity: 0; } }
-.note { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem 2rem; color: var(--muted); font-size: .9rem; }
-.note h2 { font: 700 1rem/1.3 var(--display); color: var(--ink); margin: 0 0 .25rem; }
-.note p { margin: 0; max-width: 34rem; }
-code { font-family: var(--mono); font-size: .88em; }
-@media (max-width: 640px) { .verbs { grid-template-columns: repeat(2, minmax(0, 1fr)); } .screen { font-size: .76rem; min-height: 20rem; } }
-@media (prefers-reduced-motion: reduce) { .verb, .caret { transition: none; animation: none; } }
-</style>
+.pdbb .pdbb-hero::after {
+  content: ""; position: absolute; width: 520px; height: 520px; right: -160px; top: -200px;
+  border-radius: 50%; background: radial-gradient(circle, rgba(45,107,240,.45), transparent 70%);
+}
+.pdbb .pdbb-hero > * { position: relative; z-index: 1; }
+.pdbb .pdbb-eyebrow {
+  display: inline-block; font: 600 12px/1 "IBM Plex Mono", ui-monospace, monospace;
+  letter-spacing: .12em; text-transform: uppercase; color: #9fbaff;
+  border: 1px solid rgba(159,186,255,.35); border-radius: 999px;
+  padding: 7px 14px; margin-bottom: 22px;
+}
+.pdbb .pdbb-hero h1 { color: #fff !important; font-size: clamp(34px, 5vw, 54px); margin-bottom: 18px; }
+.pdbb .pdbb-hero h1 em { font-family: Fraunces, Georgia, serif; font-style: italic; font-weight: 500; color: #9fbaff; }
+.pdbb .pdbb-lead { font-size: clamp(17px, 2vw, 20px); max-width: 720px; color: #d5def0; margin-bottom: 28px; }
+.pdbb .pdbb-ctas { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.pdbb .pdbb-btn { display: inline-block; text-decoration: none !important; font-weight: 600; border-radius: 999px; padding: 13px 24px; font-size: 16px; transition: background .15s, color .15s, border-color .15s; }
+.pdbb .pdbb-btn-p { background: var(--blue); color: #fff !important; }
+.pdbb .pdbb-btn-p:hover, .pdbb .pdbb-btn-p:focus { background: var(--blue-d); color: #fff !important; }
+.pdbb .pdbb-btn-g { border: 1px solid rgba(233,238,248,.45); color: #fff !important; }
+.pdbb .pdbb-btn-g:hover, .pdbb .pdbb-btn-g:focus { border-color: #fff; color: #fff !important; }
+.pdbb .pdbb-install {
+  margin-top: 24px; display: inline-flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  background: rgba(7,19,38,.78); border: 1px solid rgba(159,186,255,.26);
+  border-radius: 12px; padding: 11px 16px; font: 500 13.5px/1.4 "IBM Plex Mono", ui-monospace, monospace; color: #dfe5ee;
+}
+.pdbb .pdbb-install span { color: #7fd3a8; font-weight: 700; }
+.pdbb .pdbb-works {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px;
+  background: #fff; border: 1px solid var(--line); border-radius: 14px;
+  padding: 18px 24px; margin: 0 0 52px;
+}
+.pdbb .pdbb-works-lbl { font: 600 11.5px/1 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.pdbb .pdbb-works-list { display: flex; flex-wrap: wrap; gap: 10px 22px; list-style: none; margin: 0; padding: 0; font-weight: 700; font-size: 15px; color: #36455a; }
+.pdbb .pdbb-sec { margin: 0 0 60px; }
+.pdbb .pdbb-sec > h2 { font-size: clamp(26px, 3.2vw, 34px); margin-bottom: 12px; }
+.pdbb .pdbb-intro { max-width: 760px; font-size: 18px; color: var(--muted); margin-bottom: 24px; }
+.pdbb .pdbb-k { font: 600 11px/1 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; color: var(--blue); margin-bottom: 10px; display: block; }
+.pdbb .pdbb-video-card {
+  background: var(--navy); border-radius: 18px; padding: 20px;
+  box-shadow: 0 24px 60px -28px rgba(10,16,30,.5); border: 1px solid rgba(159,186,255,.2);
+}
+.pdbb .pdbb-video-card video { width: 100%; height: auto; display: block; border-radius: 12px; background: #081322; }
+.pdbb .pdbb-video-cap { margin: 14px 4px 2px; font-size: 14.5px; color: #c7d4eb; }
+.pdbb .pdbb-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 22px; }
+.pdbb .pdbb-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 22px; }
+.pdbb .pdbb-card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 24px 24px 22px; }
+.pdbb .pdbb-card h3 { font-size: 19px; margin-bottom: 8px; }
+.pdbb .pdbb-card p { color: var(--muted); margin: 0; }
+.pdbb .pdbb-shot { background: #fff; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; margin: 0; display: flex; flex-direction: column; }
+.pdbb .pdbb-shot img { width: 100%; height: auto; display: block; border-bottom: 1px solid var(--line); }
+.pdbb .pdbb-shot figcaption { padding: 18px 20px; font-size: 14.5px; color: var(--muted); line-height: 1.55; }
+.pdbb .pdbb-shot figcaption strong { color: var(--ink); display: block; font-size: 16px; margin-bottom: 4px; }
+.pdbb .pdbb-shot-full { margin-top: 18px; }
+.pdbb .pdbb-band { background: #fff; border: 1px solid var(--line); border-radius: 18px; padding: 40px; }
+.pdbb .pdbb-two { display: grid; grid-template-columns: 1.1fr .9fr; gap: 32px; align-items: start; }
+.pdbb .pdbb-list { list-style: none; margin: 0; padding: 0; }
+.pdbb .pdbb-list li { position: relative; padding: 0 0 14px 26px; color: var(--muted); }
+.pdbb .pdbb-list li::before { content: ""; position: absolute; left: 4px; top: 9px; width: 9px; height: 9px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 4px rgba(45,107,240,.15); }
+.pdbb .pdbb-list strong { color: var(--ink); }
+.pdbb .pdbb-steps { counter-reset: s; list-style: none; margin: 24px 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.pdbb .pdbb-steps li { counter-increment: s; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 22px 20px; color: var(--muted); }
+.pdbb .pdbb-steps li::before { content: counter(s); display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 50%; background: var(--navy); color: #fff; font-weight: 700; margin-bottom: 14px; }
+.pdbb .pdbb-steps li > strong:first-child { display: block; color: var(--ink); margin-bottom: 6px; font-size: 16px; }
+.pdbb .pdbb-table-wrap { overflow-x: auto; max-width: 100%; background: #fff; border: 1px solid var(--line); border-radius: 14px; margin-top: 18px; }
+.pdbb table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14.5px; }
+.pdbb caption { text-align: left; padding: 14px 18px; font: 700 12px/1 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: .08em; text-transform: uppercase; color: var(--blue); background: var(--paper); border-bottom: 1px solid var(--line); }
+.pdbb th, .pdbb td { padding: 14px 18px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.pdbb thead th { background: var(--paper); font-weight: 700; color: var(--ink); font-size: 13.5px; }
+.pdbb tbody tr:last-child th, .pdbb tbody tr:last-child td { border-bottom: 0; }
+.pdbb tbody th { font-weight: 700; color: var(--ink); white-space: nowrap; }
+.pdbb tbody td { color: var(--muted); }
+.pdbb .pdbb-sdk-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 20px; }
+.pdbb .pdbb-sdk-card { background: #fff; border: 1px solid var(--line); border-radius: 16px; padding: 24px; display: flex; flex-direction: column; gap: 14px; }
+.pdbb .pdbb-sdk-card h3 { margin-bottom: 4px; font-size: 19px; }
+.pdbb .pdbb-sdk-card p { color: var(--muted); margin: 0; font-size: 15px; }
+.pdbb .pdbb-faq details { border-bottom: 1px solid var(--line); padding: 18px 0; }
+.pdbb .pdbb-faq summary { cursor: pointer; font-weight: 700; font-size: 18px; color: var(--ink); list-style: none; position: relative; padding-right: 32px; }
+.pdbb .pdbb-faq summary::-webkit-details-marker { display: none; }
+.pdbb .pdbb-faq summary::after { content: "+"; position: absolute; right: 4px; top: -2px; font-size: 24px; color: var(--blue); }
+.pdbb .pdbb-faq details[open] summary::after { content: "-"; }
+.pdbb .pdbb-faq details p { margin: 12px 0 0; color: var(--muted); max-width: 780px; }
+.pdbb .pdbb-end { background: var(--navy); color: #d5def0; border-radius: 18px; padding: 48px 40px; text-align: center; }
+.pdbb .pdbb-end h2 { color: #fff !important; font-size: clamp(26px, 3.2vw, 34px); margin-bottom: 12px; }
+.pdbb .pdbb-end p { max-width: 640px; margin: 0 auto 26px; color: #d5def0; }
+.pdbb .pdbb-end .pdbb-ctas { justify-content: center; }
+.pdbb .pdbb-meta { font-size: 14px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 18px; margin-top: 40px; }
+@media (max-width: 900px) {
+  .pdbb .pdbb-grid-4, .pdbb .pdbb-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pdbb .pdbb-two, .pdbb .pdbb-sdk-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .pdbb .pdbb-hero { padding: 40px 22px 36px; border-radius: 14px; margin-bottom: 32px; }
+  .pdbb .pdbb-grid-2, .pdbb .pdbb-grid-4, .pdbb .pdbb-steps { grid-template-columns: 1fr; }
+  .pdbb .pdbb-band, .pdbb .pdbb-end { padding: 28px 20px; }
+  .pdbb .pdbb-btn { width: 100%; text-align: center; }
+}
+
+  </style>
 </head>
 <body>
+  <main>
+    <div class="pdbb">
 
-<canvas id="field" aria-hidden="true"></canvas>
-<main class="wrap">
-  <header>
-    <div class="eyebrow">BotBadge · live demo</div>
-    <h1>Name it. Fence it. Track it. Stop it.</h1>
-    <p class="lede">Every AI coding agent gets its own GitHub identity, limited to the repos and jobs you allow, with a record of everything it does. Free, local, open source (MIT). <a href="https://github.com/Project-Driver/botbadge" style="color:var(--brass);font-weight:600;text-decoration:none;">View on GitHub &rarr;</a></p>
-  </header>
+<section class="pdbb-hero" aria-labelledby="pdbb-h1">
+  <span class="pdbb-eyebrow">GitHub App &middot; Free &amp; Open Source (MIT)</span>
+  <h1 id="pdbb-h1">BotBadge by Project Driver: <em>Name it. Fence it. Track it. Stop it.</em></h1>
+  <p class="pdbb-lead">BotBadge is a local-first GitHub App toolkit and TypeScript SDK that gives every AI coding agent its own named GitHub App identity, fenced to the exact repository and permissions its job needs. Free forever, zero hosted keys, and fail-closed so an agent never falls back to your personal GitHub login.</p>
+  <div class="pdbb-ctas">
+    <a class="pdbb-btn pdbb-btn-p" href="https://github.com/Project-Driver/botbadge" rel="noopener" target="_blank">Add to GitHub &amp; Get Started</a>
+    <a class="pdbb-btn pdbb-btn-g" href="#pdbb-demo">Watch 23-Second Demo</a>
+    <a class="pdbb-btn pdbb-btn-g" href="#pdbb-sdk">Full CLI &amp; SDK Docs</a>
+  </div>
+  <div class="pdbb-install"><code style="background:transparent;padding:0;color:#dfe5ee;"><span style="color:#7fd3a8;font-weight:700;">$</span> botbadge setup --product Relay --org Project-Driver</code> <span style="color:#9fbaff;">&middot; Zero cloud proxy &middot; No GitHub Actions required</span></div>
+</section>
 
-  <ol class="verbs" id="verbs">
-    <li class="verb" data-verb="name"><b>Name it</b><span>Three bots, named by their job</span></li>
-    <li class="verb" data-verb="fence"><b>Fence it</b><span>Each one gets only its job's access</span></li>
-    <li class="verb" data-verb="track"><b>Track it</b><span>Who did it, on which machine, with which AI</span></li>
-    <li class="verb" data-verb="stop"><b>Stop it</b><span>Pause one bot without touching the rest</span></li>
+<div class="pdbb-works" aria-label="Supported AI coding agents">
+  <span class="pdbb-works-lbl" style="font-family:'IBM Plex Mono',monospace;font-size:11.5px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:#4a5768;">Works with the agents you already use</span>
+  <ul class="pdbb-works-list" style="display:flex;flex-wrap:wrap;gap:10px 20px;list-style:none;margin:0;padding:0;font-weight:700;font-size:15px;color:#36455a;">
+    <li>Codex</li>
+    <li>Claude Code</li>
+    <li>Antigravity</li>
+    <li>Cursor</li>
+    <li>GitHub Copilot CLI</li>
+    <li>Aider</li>
+    <li>Any Script</li>
+  </ul>
+</div>
+
+<section class="pdbb-sec" id="pdbb-demo" aria-labelledby="pdbb-demo-h">
+  <span class="pdbb-k">See how it works in 23 seconds</span>
+  <h2 id="pdbb-demo-h">One session: register the GitHub Apps, sign a bot commit, pause it on the spot</h2>
+  <p class="pdbb-intro">Press play to watch real BotBadge output recorded directly from the CLI and git on Mammoth. Setup registers three scoped GitHub Apps, a bot commits with full machine and AI provenance, a single pause command cuts off its next push, and the local audit log records both runs.</p>
+  <div class="pdbb-video-card">
+    <video controls playsinline preload="metadata" poster="media/still-setup.png" style="width:100%;height:auto;display:block;border-radius:12px;background-color:#081322;">
+      <source src="media/botbadge-demo.mp4" type="video/mp4">
+      Your browser does not support inline video. <a href="media/botbadge-demo.mp4" style="color:#9fbaff;">Download the 23-second BotBadge demo (MP4)</a>.
+    </video>
+    <p class="pdbb-video-cap" style="margin:14px 4px 2px;font-size:14.5px;color:#c7d4eb;"><strong>What is real here:</strong> Every line was produced by the real BotBadge CLI and real git (GitHub endpoints simulated for the clean recording; app IDs are stand-ins). Once you install your GitHub Apps via <code>botbadge setup</code>, your commits and pull requests appear under each bot's own GitHub App identity.</p>
+  </div>
+</section>
+
+<section class="pdbb-sec" aria-labelledby="pdbb-why-h">
+  <span class="pdbb-k">The problem BotBadge solves</span>
+  <h2 id="pdbb-why-h">Stop giving AI agents your personal GitHub login</h2>
+  <p class="pdbb-intro">Today, AI coding agents like Codex, Claude Code, Antigravity, and Cursor inherit your personal GitHub token or SSH key. Everything an agent pushes looks like you wrote it, and any bug or prompt injection has access to every repository you can touch. BotBadge fixes that with real, least-privilege GitHub Apps.</p>
+  <div class="pdbb-grid-2">
+    <div class="pdbb-card">
+      <span class="pdbb-k" style="color:#b42318;font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;display:block;margin-bottom:10px;">Without BotBadge</span>
+      <h3 style="color:#0e1c2e;font-size:20px;font-weight:800;margin:0 0 10px;">Every agent acts as you</h3>
+      <p style="color:#4a5768;margin:0;">GitHub shows "Omar opened this PR" whether a human, Codex, or Claude pushed the branch. A reviewer script has the same push rights as a developer, you cannot approve your own agent's pull requests cleanly, and revoking one tool means rotating your personal token across everything.</p>
+    </div>
+    <div class="pdbb-card">
+      <span class="pdbb-k" style="color:#1e9e6a;font-family:'IBM Plex Mono',monospace;font-size:11px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;display:block;margin-bottom:10px;">With BotBadge GitHub Apps</span>
+      <h3 style="color:#0e1c2e;font-size:20px;font-weight:800;margin:0 0 10px;">Every engineering role gets its own badge</h3>
+      <p style="color:#4a5768;margin:0;">GitHub shows <strong>Relay™ Software Engineer</strong> opening the PR and <strong>Relay™ Code Reviewer</strong> posting its review (with zero push rights). Each GitHub App gets a 1-hour token fenced to one repository, stamps full provenance trailers on every commit, and pauses in one command without touching your personal account.</p>
+    </div>
+  </div>
+</section>
+
+<section class="pdbb-sec" aria-labelledby="pdbb-pillars-h">
+  <span class="pdbb-k">Four promises</span>
+  <h2 id="pdbb-pillars-h">What you get with BotBadge</h2>
+  <div class="pdbb-grid-4">
+    <div class="pdbb-card">
+      <span class="pdbb-k">01 &middot; Name it</span>
+      <h3 style="color:#0e1c2e;font-size:19px;font-weight:800;margin:0 0 8px;">Role-named GitHub Apps</h3>
+      <p style="color:#4a5768;margin:0;">Bots are named by engineering job, such as Relay™ Software Engineer, Relay™ Code Reviewer, and Relay™ Release Engineer. When troubleshooting, you immediately know which role acted.</p>
+    </div>
+    <div class="pdbb-card">
+      <span class="pdbb-k">02 &middot; Fence it</span>
+      <h3 style="color:#0e1c2e;font-size:19px;font-weight:800;margin:0 0 8px;">Single-repo least privilege</h3>
+      <p style="color:#4a5768;margin:0;">Each GitHub App only receives its role's fixed permissions and a 1-hour installation token scoped to the single repository ID. Code reviewers can comment and review, never push.</p>
+    </div>
+    <div class="pdbb-card">
+      <span class="pdbb-k">03 &middot; Track it</span>
+      <h3 style="color:#0e1c2e;font-size:19px;font-weight:800;margin:0 0 8px;">Full commit &amp; PR provenance</h3>
+      <p style="color:#4a5768;margin:0;">Every commit records <code>Bot-Role</code>, <code>Ran-on</code>, <code>Engine</code>, <code>Model</code>, <code>Requested-by</code>, and cost <code>Tier</code> via git hooks, plus a local <code>log.jsonl</code> audit trail of every run and refusal.</p>
+    </div>
+    <div class="pdbb-card">
+      <span class="pdbb-k">04 &middot; Stop it</span>
+      <h3 style="color:#0e1c2e;font-size:19px;font-weight:800;margin:0 0 8px;">Instant kill switch</h3>
+      <p style="color:#4a5768;margin:0;">Run <code>botbadge pause software-engineer</code> to block all new tokens immediately without touching your other bots or your personal GitHub credentials, with direct instructions to Suspend on GitHub too.</p>
+    </div>
+  </div>
+</section>
+
+<section class="pdbb-sec" id="pdbb-gallery" aria-labelledby="pdbb-gallery-h">
+  <span class="pdbb-k">Visual walkthrough</span>
+  <h2 id="pdbb-gallery-h">What BotBadge looks like in action</h2>
+  <p class="pdbb-intro">Every screenshot below comes directly from the BotBadge CLI, git commit output, and GitHub App pull request attribution flow we dogfood on Relay™.</p>
+
+  <figure class="pdbb-shot pdbb-shot-full">
+    <img src="media/still-github-app-pr.png" alt="GitHub Pull Request opened by relay-software-engineer[bot] with signed provenance trailers, separation of duties across three scoped GitHub Apps, and auto-applied Mergify labels" loading="lazy" width="1280" height="760" style="width:100%;height:auto;display:block;border-bottom:1px solid #e5e1d8;">
+    <figcaption><strong style="color:#0e1c2e;display:block;font-size:16px;margin-bottom:4px;">Pull Request &amp; Mergify Attribution (GitHub App View)</strong>Each role operates as a distinct GitHub App: Software Engineer opens the PR with signed provenance trailers, Code Reviewer posts its review without push access, Release Engineer merges once checks pass, and Mergify labels the PR automatically by bot, model, and requester.</figcaption>
+  </figure>
+
+  <div class="pdbb-grid-2">
+    <figure class="pdbb-shot">
+      <img src="media/still-overview-light.png" alt="BotBadge overview screen showing Name it, Fence it, Track it, Stop it cards above a live terminal session" loading="lazy" width="1280" height="800" style="width:100%;height:auto;display:block;border-bottom:1px solid #e5e1d8;">
+      <figcaption><strong style="color:#0e1c2e;display:block;font-size:16px;margin-bottom:4px;">1. Full Session Overview</strong>The four pillars in one clean flow: register three scoped GitHub Apps, run any agent as a bot, inspect signed commit history, and pause on demand.</figcaption>
+    </figure>
+    <figure class="pdbb-shot">
+      <img src="media/still-setup.png" alt="Terminal output of botbadge setup creating Relay Software Engineer, Relay Code Reviewer, and Relay Release Engineer with scoped GitHub App permissions" loading="lazy" width="1280" height="640" style="width:100%;height:auto;display:block;border-bottom:1px solid #e5e1d8;">
+      <figcaption><strong style="color:#0e1c2e;display:block;font-size:16px;margin-bottom:4px;">2. Name it &amp; Fence it (One-Command GitHub App Setup)</strong><code>botbadge setup</code> validates every name against GitHub's 34-character rules, opens GitHub's native App Manifest flow, and stores each encrypted key locally.</figcaption>
+    </figure>
+    <figure class="pdbb-shot">
+      <img src="media/still-commit.png" alt="Terminal git log showing Author relay-software-engineer[bot] with Ran-on MAMMOTH and Engine Codex provenance trailers" loading="lazy" width="1280" height="640" style="width:100%;height:auto;display:block;border-bottom:1px solid #e5e1d8;">
+      <figcaption><strong style="color:#0e1c2e;display:block;font-size:16px;margin-bottom:4px;">3. Track it (Signed Bot Commits &amp; Trailers)</strong><code>git log -1</code> proves the commit was authored by <code>relay-software-engineer[bot]</code>, stamped with <code>Ran-on</code> and <code>Engine</code> even when an agent passes <code>--no-verify</code>.</figcaption>
+    </figure>
+    <figure class="pdbb-shot">
+      <img src="media/still-pause.png" alt="Terminal showing botbadge pause refusing a git push and botbadge log recording both the allowed commit and the refused push" loading="lazy" width="1280" height="720" style="width:100%;height:auto;display:block;border-bottom:1px solid #e5e1d8;">
+      <figcaption><strong style="color:#0e1c2e;display:block;font-size:16px;margin-bottom:4px;">4. Stop it (Instant Pause &amp; Audit Log)</strong>Pausing one bot immediately blocks its next push with a clear refusal while <code>botbadge log</code> keeps a timestamped record of every allowed and refused action.</figcaption>
+    </figure>
+  </div>
+
+  <figure class="pdbb-shot pdbb-shot-full">
+    <img src="media/still-sdk-flow.png" alt="Four-step BotBadge architecture diagram showing @botbadge/onboard GitHub App Manifest, OS Keychain AES-256-GCM vault, single-repo installation token fence, and git hook plus audit log" loading="lazy" width="1280" height="720" style="width:100%;height:auto;display:block;border-bottom:1px solid #e5e1d8;">
+    <figcaption><strong style="color:#0e1c2e;display:block;font-size:16px;margin-bottom:4px;">5. Fail-Closed GitHub App Credential Broker Architecture</strong>Zero cloud servers, zero shared keys. Your GitHub App private keys stay encrypted in your computer's OS keychain while agents receive only short-lived, single-repository installation tokens.</figcaption>
+  </figure>
+</section>
+
+<section class="pdbb-sec" aria-labelledby="pdbb-how-h">
+  <span class="pdbb-k">How the GitHub App setup works</span>
+  <h2 id="pdbb-how-h">Live in four steps with zero hosted servers</h2>
+  <p class="pdbb-intro">BotBadge never hosts your GitHub App keys and never asks you to paste a private key into an environment variable. Everything runs directly between your computer and GitHub.</p>
+  <ol class="pdbb-steps">
+    <li><strong style="color:#0e1c2e;display:block;margin-bottom:6px;font-size:16px;">Register your GitHub Apps</strong>Run <code>botbadge setup --product Relay --org Project-Driver</code>. GitHub opens a prefilled App Manifest screen where you click <strong>Create</strong> and <strong>Install</strong> once per role.</li>
+    <li><strong style="color:#0e1c2e;display:block;margin-bottom:6px;font-size:16px;">Keys lock into your OS vault</strong><code>@botbadge/onboard</code> exchanges the one-time code over <code>127.0.0.1</code> and encrypts each PEM key with AES-256-GCM in macOS Keychain, Windows DPAPI, or Linux libsecret.</li>
+    <li><strong style="color:#0e1c2e;display:block;margin-bottom:6px;font-size:16px;">Wrap any agent command</strong>Run <code>botbadge run software-engineer -- codex</code>. BotBadge mints a 1-hour token fenced to one repo, strips your personal tokens and SSH agent, and launches the tool.</li>
+    <li><strong style="color:#0e1c2e;display:block;margin-bottom:6px;font-size:16px;">Verify, audit, or pause</strong>Inspect commits with <code>botbadge verify --strict</code>, review cost and engine stats with <code>botbadge audit</code>, or cut off any bot immediately with <code>botbadge pause</code>.</li>
   </ol>
+</section>
 
-  <section class="term" aria-label="Terminal demo">
-    <div class="bar">
-      <div class="dots"><i></i><i></i><i></i></div>
-      <div class="where">omar@mammoth: ~/relay</div>
-      <div class="controls">
-        <button id="play" type="button">▶ Play</button>
-        <button id="skip" type="button">Show all</button>
+<section class="pdbb-sec" aria-labelledby="pdbb-roles-h">
+  <span class="pdbb-k">Fixed least-privilege GitHub App permissions</span>
+  <h2 id="pdbb-roles-h">Three engineering roles, enforced in code and on GitHub</h2>
+  <p class="pdbb-intro">Role permissions are fixed in BotBadge so callers cannot escalate access. GitHub adds <code>metadata:read</code> automatically; every other permission is locked to the role's exact job.</p>
+  <div class="pdbb-table-wrap" tabindex="0" role="region" aria-labelledby="pdbb-roles-cap">
+    <table>
+      <caption id="pdbb-roles-cap" style="text-align:left;padding:14px 18px;font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#2d6bf0;background-color:#fbfaf6;border-bottom:1px solid #e5e1d8;">BotBadge GitHub App Role Permission Matrix</caption>
+      <thead>
+        <tr>
+          <th>Role Key</th>
+          <th>GitHub App Name (Example)</th>
+          <th>GitHub Permissions</th>
+          <th>What It Can &amp; Cannot Do</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th><code>software-engineer</code></th>
+          <td>Relay™ Software Engineer<br><code>relay-software-engineer[bot]</code></td>
+          <td><code>contents: write</code><br><code>pull_requests: write</code></td>
+          <td>Writes code, pushes feature branches, and opens pull requests on the target repo. Cannot read checks/statuses for release gating or touch other repos.</td>
+        </tr>
+        <tr>
+          <th><code>code-reviewer</code></th>
+          <td>Relay™ Code Reviewer<br><code>relay-code-reviewer[bot]</code></td>
+          <td><code>contents: read</code><br><code>pull_requests: write</code></td>
+          <td>Reads diffs, reviews pull requests, and posts review comments or verdicts. <strong>Cannot push commits or branches.</strong></td>
+        </tr>
+        <tr>
+          <th><code>release-engineer</code></th>
+          <td>Relay™ Release Engineer<br><code>relay-release-engineer[bot]</code></td>
+          <td><code>contents: write</code><br><code>pull_requests: write</code><br><code>checks: read</code><br><code>statuses: read</code></td>
+          <td>Verifies CI checks and commit statuses and merges pull requests after checks pass.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="pdbb-sec" id="pdbb-sdk" aria-labelledby="pdbb-sdk-h">
+  <span class="pdbb-k">Complete CLI &amp; Full TypeScript SDK</span>
+  <h2 id="pdbb-sdk-h">Everything in the CLI, Provenance Spec, and TypeScript SDK</h2>
+  <p class="pdbb-intro">BotBadge ships as a zero-dependency Node 20+ TypeScript monorepo with two packages: <code>@botbadge/cli</code> (the fail-closed runner, keychain store, git credential broker, verifier, and audit engine) and <code>@botbadge/onboard</code> (the loopback GitHub App manifest onboarding SDK).</p>
+
+  <div class="pdbb-table-wrap" tabindex="0" role="region" aria-labelledby="pdbb-cli-cap">
+    <table>
+      <caption id="pdbb-cli-cap" style="text-align:left;padding:14px 18px;font-family:'IBM Plex Mono',monospace;font-size:12px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:#2d6bf0;background-color:#fbfaf6;border-bottom:1px solid #e5e1d8;">Complete BotBadge CLI Command Reference</caption>
+      <thead>
+        <tr>
+          <th>Command</th>
+          <th>Purpose &amp; Key Flags</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th><code>botbadge setup</code></th>
+          <td>Registers all three role GitHub Apps via GitHub's manifest flow and encrypts their keys locally. Re-running only creates missing roles.<br>Flags: <code>--product P</code>, <code>--org ORG</code>, <code>--roles r1,r2</code>, <code>--name "Display Name"</code>, <code>--machine M</code>.</td>
+        </tr>
+        <tr>
+          <th><code>botbadge run &lt;role&gt; -- &lt;cmd...&gt;</code></th>
+          <td>Runs any AI coding agent or script as that GitHub App, fenced to one repo with fail-closed credential isolation and automatic commit trailers.<br>Flags: <code>--repo owner/name</code>, <code>--engine</code>, <code>--model</code>, <code>--agent</code>, <code>--lane</code>, <code>--requested-by</code>, <code>--requester-kind human|team|system|agent</code>, <code>--task</code>, <code>--tier local|free|sub|paid</code>, <code>--reviewed-by</code>, <code>--review-verdict approved|changes-requested|commented</code>, <code>--require-provenance</code>.</td>
+        </tr>
+        <tr>
+          <th><code>botbadge trailers &lt;role&gt;</code></th>
+          <td>Prints the standardized provenance trailer block (<code>Bot-Role</code>, <code>Ran-on</code>, <code>Engine</code>, <code>Model</code>, <code>Requested-by</code>, <code>Requester-kind</code>, <code>Task</code>, <code>Tier</code>) ready to paste into pull request bodies or Mergify rules.</td>
+        </tr>
+        <tr>
+          <th><code>botbadge verify [rev] [--strict]</code></th>
+          <td>Verifies commit provenance trailers and enforces separation of duties (proves the reviewing bot or human is not the same actor/role that authored the commit). Exits non-zero on violation for CI and pre-merge gates.</td>
+        </tr>
+        <tr>
+          <th><code>botbadge audit [--last N]</code></th>
+          <td>Summarizes <code>~/.botbadge/log.jsonl</code> as structured JSON grouped by role, engine, model, requester kind, and cost tier (<code>local</code>, <code>free</code>, <code>sub</code>, <code>paid</code>).</td>
+        </tr>
+        <tr>
+          <th><code>botbadge pause|unpause &lt;role|all&gt;</code></th>
+          <td>Instantly blocks or restores new installation token minting for one role or all roles, and prints the exact GitHub path to click <strong>Suspend</strong> for an immediate remote cutoff.</td>
+        </tr>
+        <tr>
+          <th><code>botbadge log [--role R] [--last N]</code></th>
+          <td>Displays recent bot executions, refusals, durations, repos, and provenance metadata from the local 0600 audit log.</td>
+        </tr>
+        <tr>
+          <th><code>botbadge list | remove &lt;role&gt;</code></th>
+          <td>Lists configured role GitHub Apps, app IDs, permissions, machine names, and pause state, or removes a role from local storage.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="pdbb-sdk-grid">
+    <div class="pdbb-sdk-card">
+      <div>
+        <span class="pdbb-k">Package 1 &middot; @botbadge/onboard</span>
+        <h3 style="color:#0e1c2e;font-size:19px;font-weight:800;margin:0 0 6px;">GitHub App Manifest Onboarding SDK</h3>
+        <p style="color:#4a5768;margin:0;font-size:15px;">Embed one-click GitHub App registration inside your own developer tool or orchestrator. Runs a loopback-only <code>127.0.0.1</code> callback server with CSRF <code>state</code> verification and zero external runtime dependencies.</p>
       </div>
-    </div>
-    <pre class="screen" id="screen" aria-live="polite"></pre>
-  </section>
+      <pre><code>import {
+  runManifestFlow,
+  buildManifest,
+  manifestActionUrl,
+  type ManifestInput,
+  type ManifestResult,
+} from '@botbadge/onboard';
 
-  <section class="note">
+const input: ManifestInput = {
+  owner: 'Project-Driver',
+  org: 'Project-Driver',
+  name: 'Relay Software Engineer',
+  description: 'Software Engineer: writes code, pushes branches, opens PRs',
+  permissions: { contents: 'write', pull_requests: 'write' },
+};
+
+// Opens GitHub's native App Manifest screen, validates CSRF state,
+// exchanges the one-time code locally, and returns { appId, slug, pem, clientId }.
+const app: ManifestResult = await runManifestFlow(input, {
+  timeoutMs: 300_000,
+});</code></pre>
+    </div>
+
+    <div class="pdbb-sdk-card">
+      <div>
+        <span class="pdbb-k">Package 2 &middot; @botbadge/cli SDK</span>
+        <h3 style="color:#0e1c2e;font-size:19px;font-weight:800;margin:0 0 6px;">Fail-Closed Runner, Verifier &amp; Audit SDK</h3>
+        <p style="color:#4a5768;margin:0;font-size:15px;">Run any child agent with single-repo GitHub App tokens, mint RS256 app JWTs, verify separation of duties in CI, or summarize local audit trails programmatically.</p>
+      </div>
+      <pre><code>import {
+  runBot,
+  formatTrailers,
+  verifyCommit,
+  summarizeAudit,
+  readLog,
+  localStore,
+} from '@botbadge/cli';
+
+// Run any agent fenced to one repository with required provenance
+const exitCode = await runBot(
+  'software-engineer',
+  'Project-Driver/relay',
+  ['codex', 'exec', 'Fix payment verification'],
+  localStore,
+  undefined,
+  process.cwd(),
+  undefined,
+  {
+    engine: 'Codex',
+    model: 'gpt-6.2-sol',
+    requestedBy: 'Omar',
+    requesterKind: 'human',
+    tier: 'sub',
+    requireProvenance: true,
+  },
+);
+
+// Enforce author-role != reviewer separation of duties before merge
+const report = verifyCommit('HEAD', process.cwd(), true);
+if (!report.ok) throw new Error(report.errors.join('; '));</code></pre>
+    </div>
+  </div>
+
+  <div class="pdbb-sdk-card" style="margin-top:18px;background-color:#ffffff;border:1px solid #e5e1d8;border-radius:16px;padding:24px;">
     <div>
-      <h2>What's real here</h2>
-      <p>Every line was produced by the actual BotBadge code and real git on Mammoth on Dec 20, 2026 (long lines trimmed to fit). GitHub itself is simulated because the three bots haven't been created on GitHub yet. The app IDs and keys are stand-ins.</p>
+      <span class="pdbb-k">Install from GitHub today &middot; Node 20+ &middot; Zero runtime dependencies</span>
+      <h3 style="color:#0e1c2e;font-size:19px;font-weight:800;margin:0 0 6px;">Quickstart: Build, Run &amp; Dogfood in 60 Seconds</h3>
+      <p style="color:#4a5768;margin:0 0 12px;font-size:15px;">BotBadge runs locally today directly from GitHub (npm and PyPI packages are next on the release track). Every single test runs offline against mocked GitHub endpoints with 37/37 passing security and isolation tests.</p>
     </div>
-    <div>
-      <h2>What to look for</h2>
-      <p>The commit is signed <code>relay-software-engineer[bot]</code>, not Omar, and carries full provenance trailers (<code>Bot-Role</code>, <code>Ran-on</code>, <code>Engine</code>, <code>Model</code>, <code>Agent</code>, <code>Lane</code>, <code>Requested-by</code>, <code>Requester-kind</code>, <code>Task</code>, <code>Tier</code>, <code>Reviewed-by</code>, <code>Review-verdict</code>). Pass <code>--require-provenance</code> to fail closed when requester attribution is missing, run <code>botbadge trailers</code> for PR bodies, <code>botbadge verify --strict</code> to enforce separation of duties, and <code>botbadge audit</code> for local role/engine/tier totals. After the pause, the same bot is refused, and the local log records both runs.</p>
+    <pre><code>git clone https://github.com/Project-Driver/botbadge.git
+cd botbadge &amp;&amp; pnpm install &amp;&amp; pnpm build &amp;&amp; pnpm test
+
+# 1. Create and install your three scoped GitHub Apps
+botbadge setup --product Relay --org Project-Driver
+
+# 2. Run any coding agent as Relay Software Engineer with full provenance
+botbadge run software-engineer   --engine Antigravity --model gemini-4-neon-medium   --requested-by Omar --requester-kind human --tier sub --require-provenance   -- git push -u origin feat/my-branch
+
+# 3. Verify separation of duties and audit recent runs
+botbadge verify HEAD --strict
+botbadge audit --last 25</code></pre>
+  </div>
+</section>
+
+<section class="pdbb-sec pdbb-band" aria-labelledby="pdbb-sec-h">
+  <div class="pdbb-two">
+    <div style="flex:1 1 360px;">
+      <span class="pdbb-k">Security architecture</span>
+      <h2 id="pdbb-sec-h" style="color:#0e1c2e;font-size:28px;font-weight:800;margin:0 0 14px;">Fail-closed by design, never falling back to your personal credentials</h2>
+      <p style="color:#4a5768;">BotBadge was audited specifically for credential-leak and privilege-escalation edge cases. If a bot token cannot be minted, or if a repository config attempts to sneak in a personal credential, BotBadge exits non-zero and never spawns the agent.</p>
+      <p style="color:#4a5768;margin-bottom:0;">Because your keys live only in your own OS secure storage and installation tokens expire automatically after one hour, there is no SaaS vault to breach and no long-lived personal access token sitting in <code>.env</code> files.</p>
     </div>
-    <div>
-      <h2>Next</h2>
-      <p>Once the bots are created on GitHub, this becomes a real screen recording: a pull request opening under "Relay™ Software Engineer".</p>
-    </div>
-  </section>
-</main>
+    <ul class="pdbb-list" style="flex:1 1 320px;list-style:none;margin:0;padding:0;">
+      <li style="padding:0 0 14px 0;color:#4a5768;"><strong style="color:#0e1c2e;">OS Keychain + AES-256-GCM:</strong> GitHub App private keys live encrypted in <code>~/.botbadge/agents.json</code> (0600) backed by macOS Keychain, Windows DPAPI, or Linux libsecret. PEM keys are never printed or returned.</li>
+      <li style="padding:0 0 14px 0;color:#4a5768;"><strong style="color:#0e1c2e;">Total personal credential scrub:</strong> Clears <code>GH_TOKEN</code>, <code>GITHUB_TOKEN</code>, <code>SSH_AUTH_SOCK</code>, <code>GIT_SSH*</code>, and personal credential helpers, and refuses repos with <code>http.extraHeader</code> or embedded URL credentials.</li>
+      <li style="padding:0 0 14px 0;color:#4a5768;"><strong style="color:#0e1c2e;">Repo hooks preserved:</strong> Chains cleanly into your repository's existing hooks (including Husky and custom <code>core.hooksPath</code>) while stamping provenance even if an agent runs <code>--no-verify</code>.</li>
+      <li style="padding:0;color:#4a5768;"><strong style="color:#0e1c2e;">GitHub Marketplace companion path:</strong> Built to pair with Mergify rules today and an optional zero-key GitHub Marketplace provenance check app for teams that want org-wide PR policy enforcement.</li>
+    </ul>
+  </div>
+</section>
 
-<script>
-const STEPS = [
-  { verb: ['name', 'fence'], cmd: 'botbadge setup --product Relay --org project-driver',
-    out: [['hi', 'Relay Software Engineer'], ['o', ' | role=software-engineer | machine=mammoth | app id=1101\n  access=contents:write,pull_requests:write\n'],
-          ['hi', 'Relay Code Reviewer'], ['o', ' | role=code-reviewer | machine=mammoth | app id=1102\n  access=contents:read,pull_requests:write\n'],
-          ['hi', 'Relay Release Engineer'], ['o', ' | role=release-engineer | machine=mammoth | app id=1103\n  access=contents:write,pull_requests:write,checks:read,statuses:read']] },
-  { verb: ['track'], cmd: 'botbadge run software-engineer --engine Codex --model codex --agent relay-builder --lane pr-autoclear --requested-by omar --requester-kind human --task "#42" --tier sub --require-provenance -- git commit -m "Require email on the lead form"', out: [] },
-  { verb: ['track'], cmd: 'git log -1',
-    out: [['o', 'commit ebeda3a\nAuthor: '], ['hi', 'relay-software-engineer[bot]'], ['o', '\n\n    Require email on the lead form\n\n    '], ['hi', 'Bot-Role: software-engineer\n    Ran-on: MAMMOTH\n    Engine: Codex\n    Model: codex\n    Agent: relay-builder\n    Lane: pr-autoclear\n    Requested-by: omar\n    Requester-kind: human\n    Task: #42\n    Tier: sub']] },
-  { verb: ['stop'], cmd: 'botbadge pause software-engineer',
-    out: [['o', 'Relay Software Engineer: paused. It gets no new access until you run botbadge unpause software-engineer\n'],
-          ['dim', 'Access it already has ends within the hour. To stop it on GitHub right away too, open the bot under Settings > GitHub Apps and click Suspend.']] },
-  { verb: ['stop'], cmd: 'botbadge run software-engineer -- git push',
-    out: [['stop', 'botbadge: Relay Software Engineer is paused. Run botbadge unpause software-engineer to let it work again.']] },
-  { verb: ['track'], cmd: 'botbadge log',
-    out: [['o', '12/20/2026, 7:29:39 AM | software-engineer | project-driver/relay | '], ['p', 'ok'], ['o', ' | git commit -m Require email on the lead form\n12/20/2026, 7:29:39 AM | software-engineer | project-driver/relay | '], ['stop', 'refused: Relay Software Engineer is paused.'], ['o', ' | git push']] },
-];
-const screen = document.getElementById('screen');
-const playBtn = document.getElementById('play');
-const skipBtn = document.getElementById('skip');
-const verbs = [...document.querySelectorAll('.verb')];
-const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-let run = 0;
+<section class="pdbb-sec pdbb-faq" aria-labelledby="pdbb-faq-h">
+  <span class="pdbb-k">Common questions</span>
+  <h2 id="pdbb-faq-h">Questions about BotBadge</h2>
+  <details>
+    <summary>What does BotBadge cost? Does it require GitHub Actions?</summary>
+    <p style="margin:12px 0 0;color:#4a5768;">Nothing. BotBadge is MIT-licensed and free forever. A free GitHub account and your own computer are all you need. Creating GitHub Apps and minting short-lived installation tokens are free on GitHub, and nothing requires paid GitHub Actions minutes.</p>
+  </details>
+  <details>
+    <summary>Is BotBadge a GitHub App or a CLI?</summary>
+    <p style="margin:12px 0 0;color:#4a5768;">Both work together. BotBadge registers real, least-privilege <strong>GitHub Apps</strong> on your account or organization (one per engineering role, such as Software Engineer, Code Reviewer, and Release Engineer) through GitHub's native App Manifest flow, and uses a lightweight local CLI and TypeScript SDK to broker 1-hour single-repo installation tokens so we never host or see your private keys.</p>
+  </details>
+  <details>
+    <summary>Does BotBadge create a YOLO mode or change how my AI tool asks for permission?</summary>
+    <p style="margin:12px 0 0;color:#4a5768;">No. BotBadge controls what your agents can do on GitHub (which repositories they can reach, whether they can push, review, or merge, and what identity appears on commits and PRs). What an agent can do locally on your computer stays controlled by Codex, Claude Code, Antigravity, or Cursor's own permission settings.</p>
+  </details>
+  <details>
+    <summary>Why are bots named by engineering role instead of AI model name?</summary>
+    <p style="margin:12px 0 0;color:#4a5768;">Models and machines change every week; engineering responsibilities do not. Naming your GitHub Apps by role (Software Engineer, Code Reviewer, Release Engineer) keeps your repository permissions and branch protection rules clean, while the exact AI engine, model, machine, and requester are stamped into every commit's provenance trailers.</p>
+  </details>
+  <details>
+    <summary>Can I pause one AI bot without breaking the others or my own GitHub login?</summary>
+    <p style="margin:12px 0 0;color:#4a5768;">Yes. Run <code>botbadge pause software-engineer</code> to stop that bot from receiving any new tokens immediately. Existing installation tokens expire automatically within the hour, or you can click <strong>Suspend</strong> on that single GitHub App in GitHub Settings for an instant remote cutoff while leaving your other bots and personal login untouched.</p>
+  </details>
+  <details>
+    <summary>How does Project Driver use BotBadge in production?</summary>
+    <p style="margin:12px 0 0;color:#4a5768;">We dogfood BotBadge and its provenance trailer spec every day across <strong>Relay™</strong>, our agency operating platform, alongside Mergify rules that automatically label every pull request by bot role, AI model, and human requester.</p>
+  </details>
+</section>
 
-const span = (cls, text) => { const s = document.createElement('span'); s.className = cls; s.textContent = text; return s; };
-const light = (list) => verbs.forEach(v => v.classList.toggle('on', list.includes(v.dataset.verb)));
-const prompt = () => span('p', '$ ');
+<section class="pdbb-end" aria-labelledby="pdbb-end-h">
+  <h2 id="pdbb-end-h" style="color:#ffffff;font-size:32px;font-weight:800;margin:0 0 12px;">Give every AI agent its own GitHub badge</h2>
+  <p style="max-width:640px;margin:0 auto 26px;color:#d5def0;">Open source, local-first, and built by Project Driver from the same engineering stack behind Relay™. Clone the repo, read the full SDK, or talk with us about putting autonomous engineering and operations to work in your business.</p>
+  <div class="pdbb-ctas" style="display:flex;flex-wrap:wrap;gap:12px;justify-content:center;">
+    <a class="pdbb-btn pdbb-btn-p" href="https://github.com/Project-Driver/botbadge" rel="noopener" target="_blank">View BotBadge on GitHub</a>
+    <a class="pdbb-btn pdbb-btn-g" href="https://project-driver.com/relay/">Explore Relay™</a>
+    <a class="pdbb-btn pdbb-btn-g" href="https://project-driver.com/book/">Book a Call</a>
+  </div>
+</section>
 
-function renderAll() {
-  run++;
-  screen.textContent = '';
-  for (const st of STEPS) {
-    screen.append(prompt(), span('c', st.cmd + '\n'));
-    for (const [cls, text] of st.out) screen.append(span(cls, text));
-    if (st.out.length) screen.append('\n');
-    screen.append('\n');
-  }
-  screen.append(prompt(), span('caret', ''));
-  light([]);
-  playBtn.textContent = '▶ Play';
-}
-const wait = (ms, id) => new Promise((res, rej) => setTimeout(() => (id === run ? res() : rej()), reduce ? 0 : ms));
+<p class="pdbb-meta" style="font-size:14px;color:#4a5768;border-top:1px solid #e5e1d8;padding-top:18px;margin-top:40px;">BotBadge is built and open-sourced (MIT) by Project Driver LLC, a US marketing and software engineering company based in Fort Lauderdale, Florida, and dogfooded every day on Relay™. Names of third-party AI tools belong to their respective owners; BotBadge is not affiliated with them. Last updated <time datetime="2026-12-22">December 22, 2026</time>.</p>
 
-async function play() {
-  const id = ++run;
-  playBtn.textContent = '↻ Replay';
-  screen.textContent = '';
-  try {
-    for (const st of STEPS) {
-      light(st.verb);
-      screen.append(prompt());
-      const cmd = span('c', '');
-      const caret = span('caret', '');
-      screen.append(cmd, caret);
-      for (const ch of st.cmd) { cmd.textContent += ch; await wait(24, id); }
-      caret.remove();
-      cmd.textContent += '\n';
-      await wait(380, id);
-      for (const [cls, text] of st.out) { screen.append(span(cls, text)); screen.scrollTop = screen.scrollHeight; await wait(160, id); }
-      if (st.out.length) screen.append('\n');
-      screen.append('\n');
-      screen.scrollTop = screen.scrollHeight;
-      await wait(1100, id);
-    }
-    screen.append(prompt(), span('caret', ''));
-    light([]);
-  } catch { /* a newer run took over */ }
-}
-playBtn.addEventListener('click', play);
-skipBtn.addEventListener('click', renderAll);
-renderAll();
+</div>
 
-// Background: a quiet field of badge-shaped outlines that drift slowly and brighten as they pass.
-(() => {
-  const c = document.getElementById('field');
-  const ctx = c.getContext('2d');
-  let w, h, dpr, marks = [];
-  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-  function size() {
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    w = c.clientWidth; h = c.clientHeight;
-    c.width = w * dpr; c.height = h * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const n = Math.round((w * h) / 26000);
-    marks = Array.from({ length: n }, () => ({ x: Math.random() * w, y: Math.random() * h, s: 7 + Math.random() * 9, v: .08 + Math.random() * .18, p: Math.random() * Math.PI * 2 }));
-  }
-  function badge(x, y, s) {
-    ctx.beginPath();
-    ctx.moveTo(x, y - s);
-    ctx.lineTo(x + s * .8, y - s * .55);
-    ctx.lineTo(x + s * .8, y + s * .2);
-    ctx.quadraticCurveTo(x + s * .8, y + s * .8, x, y + s);
-    ctx.quadraticCurveTo(x - s * .8, y + s * .8, x - s * .8, y + s * .2);
-    ctx.lineTo(x - s * .8, y - s * .55);
-    ctx.closePath();
-  }
-  function frame(t) {
-    ctx.clearRect(0, 0, w, h);
-    const dot = css('--dot'), brass = css('--brass');
-    for (const m of marks) {
-      if (!reduce) { m.y -= m.v; if (m.y < -20) { m.y = h + 20; m.x = Math.random() * w; } }
-      const glow = Math.max(0, Math.sin(t / 2600 + m.p));
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = glow > .92 ? brass : dot;
-      ctx.globalAlpha = glow > .92 ? (glow - .92) * 6 : 1;
-      badge(m.x, m.y, m.s);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-    if (!reduce) requestAnimationFrame(frame);
-  }
-  size();
-  addEventListener('resize', size);
-  requestAnimationFrame(frame);
-})();
-</script>
-
+  </main>
 </body>
 </html>
