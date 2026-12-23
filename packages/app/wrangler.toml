@@ -1,0 +1,13 @@
+# BotBadge Companion GitHub App (Cloudflare Workers free tier)
+# Deploy with: wrangler deploy
+# Set secrets via Wrangler (never commit secrets or account IDs):
+#   wrangler secret put GITHUB_APP_ID
+#   wrangler secret put GITHUB_PRIVATE_KEY_PEM
+#   wrangler secret put GITHUB_WEBHOOK_SECRET
+
+name = "botbadge-app"
+main = "src/worker.ts"
+compatibility_date = "2025-12-01"
+
+[vars]
+APP_BASE_URL = "https://botbadge-app.project-driver.com"
