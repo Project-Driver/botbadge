@@ -8,6 +8,7 @@ import { localStore, type StoreClient } from './client.js';
 import { appName, normalize, role, ROLES } from './naming.js';
 import { runManifestFlow } from './manifest.js';
 import { locations } from './paths.js';
+import { fetchReport, formatCards } from './report.js';
 import type { AgentInfo } from './store.js';
 import { credential, formatTrailers, readLog, resolveRepo, runBot, summarizeAudit, verifyCommit, type CostTier, type Provenance, type RequesterKind, type ReviewVerdict } from './run.js';
 
@@ -72,6 +73,7 @@ const USAGE = [
   '       botbadge audit [--last N]',
   '       botbadge pause <role|all> | unpause <role|all>',
   '       botbadge log [--role R] [--last N]',
+  '       botbadge report --repo owner/name [--days N]   (uses GH_TOKEN or GITHUB_TOKEN to read pull requests)',
   '       botbadge list | remove <role>',
   'Roles (setup makes all three unless --roles says otherwise):',
   ...Object.entries(ROLES).map(([key, r]) => `  ${key.padEnd(18)} "<Product> ${r.title}": ${r.does}`),
@@ -168,6 +170,16 @@ export async function main(args: string[], ask: StoreClient = localStore, manife
       ].filter(Boolean).join(' ');
       console.log(`${new Date(e.time).toLocaleString()} | ${e.role} | ${e.repo} | ${e.result} | ${e.seconds}s${meta ? ' | ' + meta : ''} | ${e.command} | ${e.folder}`);
     }
+    return 0;
+  }
+  if (command === 'report') {
+    const { values: opts } = options(rest, ['--repo', '--days']);
+    const days = Number(opts['--days'] ?? 30);
+    if (!Number.isInteger(days) || days < 1) throw new Error('--days needs a whole number');
+    const repo = resolveRepo(opts['--repo']);
+    const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
+    if (!token) throw new Error('Set GH_TOKEN or GITHUB_TOKEN to a token that can read pull requests on ' + repo);
+    console.log(formatCards(await fetchReport({ repo, token, days }), days));
     return 0;
   }
   if (command === 'list') { (await ask<AgentInfo[]>({ type: 'list' })).forEach(printAgent); return 0; }
