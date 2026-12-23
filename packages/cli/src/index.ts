@@ -5,6 +5,8 @@ import path from 'node:path';
 import { readFileSync, realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { localStore, type StoreClient } from './client.js';
+import { generateBadge } from './badge.js';
+import { formatDoctorReport, runDoctor } from './doctor.js';
 import { appName, normalize, role, ROLES } from './naming.js';
 import { runManifestFlow } from './manifest.js';
 import { locations } from './paths.js';
@@ -70,6 +72,8 @@ const USAGE = [
   '       botbadge trailers <role> [--machine M] [provenance flags]',
   '       botbadge verify [rev] [--strict]',
   '       botbadge audit [--last N]',
+  '       botbadge doctor [--json]',
+  '       botbadge badge [role] [--style flat|for-the-badge] [--format md|html]',
   '       botbadge pause <role|all> | unpause <role|all>',
   '       botbadge log [--role R] [--last N]',
   '       botbadge list | remove <role>',
@@ -148,6 +152,20 @@ export async function main(args: string[], ask: StoreClient = localStore, manife
       return all.slice(-n);
     })() : all;
     console.log(JSON.stringify(summarizeAudit(entries), null, 2));
+    return 0;
+  }
+  if (command === 'doctor') {
+    const { flags } = options(rest, [], ['--json']);
+    const report = runDoctor();
+    console.log(flags.has('--json') ? JSON.stringify(report, null, 2) : formatDoctorReport(report));
+    return report.ok ? 0 : 1;
+  }
+  if (command === 'badge') {
+    const roleArg = rest[0] && !rest[0].startsWith('--') ? rest[0] : undefined;
+    const optArgs = roleArg ? rest.slice(1) : rest;
+    const { values: opts } = options(optArgs, ['--style', '--format']);
+    const badge = generateBadge(roleArg, opts['--style'], opts['--format']);
+    console.log(badge.snippet);
     return 0;
   }
   if (command === 'log') {
