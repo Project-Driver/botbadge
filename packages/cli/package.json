@@ -12,7 +12,7 @@
   },
   "scripts": {
     "build": "tsc && node -e \"require('node:fs').chmodSync('dist/index.js', 0o755)\"",
-    "test": "tsc -p tsconfig.test.json && node --test dist/test/cli.test.js"
+    "test": "tsc -p tsconfig.test.json && node --test dist/test/cli.test.js dist/test/report.test.js"
   },
   "devDependencies": {
     "@types/node": "^20.19.0",
