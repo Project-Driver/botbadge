@@ -26,6 +26,8 @@ export const DEFAULT_POLICY: BotBadgePolicy = {
 
 export interface PullRequestFile {
   filename: string;
+  /** Where a moved file came from. Moving a protected file away is a change to it. */
+  previousFilename?: string;
   additions: number;
   deletions: number;
 }
@@ -34,6 +36,8 @@ export interface PolicyEvaluationInput {
   policy: BotBadgePolicy;
   provenance: ProvenanceReport;
   files: PullRequestFile[];
+  /** False when GitHub could not list every changed file. */
+  filesComplete?: boolean;
 }
 
 export interface PolicyEvaluationResult {
@@ -318,7 +322,7 @@ export function evaluatePolicy(input: PolicyEvaluationInput): PolicyEvaluationRe
   const protectedPathsMatched =
     policy.protected_paths.length > 0
       ? files
-          .map((f) => f.filename)
+          .flatMap((f) => (f.previousFilename ? [f.previousFilename, f.filename] : [f.filename]))
           .filter((filename) =>
             policy.protected_paths.some((pattern) => matchGlob(pattern, filename)),
           )
@@ -340,40 +344,44 @@ export function evaluatePolicy(input: PolicyEvaluationInput): PolicyEvaluationRe
       if (!provenance.requesterKind) missing.push('Requester-kind');
       if (missing.length > 0) {
         violations.push(
-          `Missing required provenance trailer(s): ${missing.join(', ')}`,
+          `The commits do not say: ${missing.join(', ')}. Your policy asks for them.`,
         );
       }
     }
 
     if (policy.require_human_approval && provenance.humanApprovers.length === 0) {
-      violations.push('Human approval is required for agent pull requests');
+      violations.push('A person has to approve changes made by a bot. Nobody has yet.');
+    }
+
+    if (input.filesComplete === false && policy.protected_paths.length > 0 && provenance.humanApprovers.length === 0) {
+      violations.push('This change is too large for GitHub to list every file, so protected files cannot be ruled out. A person has to approve it.');
     }
 
     if (protectedPathsMatched.length > 0) {
       if (provenance.humanApprovers.length === 0) {
         violations.push(
-          `Agent touched protected path(s) requiring human approval: ${protectedPathsMatched.join(', ')}`,
+          `A bot changed protected files, and a person has to approve that: ${fileList(protectedPathsMatched)}`,
         );
       } else {
         notes.push(
-          `Protected path(s) (${protectedPathsMatched.join(', ')}) approved by human reviewer(s): ${provenance.humanApprovers.join(', ')}`,
+          `Protected files changed and approved by ${provenance.humanApprovers.join(', ')}: ${fileList(protectedPathsMatched)}`,
         );
       }
     }
 
     if (policy.max_files !== undefined && fileCount > policy.max_files) {
       violations.push(
-        `Changed file count (${fileCount}) exceeds policy limit max_files (${policy.max_files})`,
+        `${fileCount} files changed. Your limit for a bot is ${policy.max_files}.`,
       );
     }
 
     if (policy.max_lines !== undefined && lineCount > policy.max_lines) {
       violations.push(
-        `Changed line count (${lineCount}) exceeds policy limit max_lines (${policy.max_lines})`,
+        `${lineCount} lines changed. Your limit for a bot is ${policy.max_lines}.`,
       );
     }
   } else {
-    notes.push('Human-authored pull request (no AI agent provenance detected).');
+    notes.push('No bot found in this pull request, so there is nothing to check.');
   }
 
   const passed = violations.length === 0;
@@ -392,98 +400,61 @@ export function evaluatePolicy(input: PolicyEvaluationInput): PolicyEvaluationRe
   };
 }
 
+/** Text from a commit or a file name, made safe to sit in a table cell: a bot must not be able to draw its own report. */
+function cell(value: string): string {
+  const flat = value.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').replace(/`/g, "'").replace(/\|/g, '/').trim();
+  return `\`${flat.length > 120 ? `${flat.slice(0, 117)}...` : flat || ' '}\``;
+}
+
+/** Up to ten names, so one change cannot flood the report. */
+function fileList(names: string[]): string {
+  const shown = [...new Set(names)];
+  return shown.slice(0, 10).map(cell).join(', ') + (shown.length > 10 ? ` and ${shown.length - 10} more` : '');
+}
+
 /**
- * Format a clear GitHub Check Run output (`title`, `summary`, `text`) for `BotBadge Provenance`.
+ * The report people read on the pull request. It keeps two things apart: what GitHub itself knows (who opened it, who
+ * approved it, what changed) and what the commits only say about themselves.
  */
 export function formatCheckRunOutput(
   result: PolicyEvaluationResult,
   policy: BotBadgePolicy,
 ): CheckRunOutput {
   const { provenance } = result;
+  const n = result.violations.length;
+  const who = provenance.role ?? stripBotSuffix(provenance.authorLogin);
+  const title = !result.passed
+    ? n === 1 ? '1 thing needs attention' : `${n} things need attention`
+    : provenance.isAgentPr ? `Made by a bot, within your rules (${who.replace(/[\u0000-\u001f`|]+/g, ' ').slice(0, 60)})` : 'No bot in this pull request';
 
-  const title = result.passed
-    ? provenance.isAgentPr
-      ? `Provenance verified (${provenance.role ?? provenance.authorLogin})`
-      : 'No AI agent provenance detected'
-    : `${result.violations.length} provenance policy check${result.violations.length === 1 ? '' : 's'} failed`;
+  const out: string[] = [];
+  if (n > 0) out.push('### Needs attention', '', ...result.violations.map((v) => `- ${v}`), '');
+  if (result.notes.length > 0) out.push(...result.notes.map((v) => `- ${v}`), '');
 
-  const rows: Array<[string, string]> = [
-    ['Author', `\`${provenance.authorLogin}\`${provenance.authorIsBot ? ' (bot)' : ''}`],
-    ['Agent PR', provenance.isAgentPr ? 'Yes' : 'No'],
+  const approvals = provenance.approvers.length === 0
+    ? 'Nobody yet'
+    : `${provenance.approvers.map(cell).join(', ')} (${provenance.humanApprovers.length === 1 ? '1 person' : `${provenance.humanApprovers.length} people`})`;
+  out.push('### What GitHub shows', '', '| | |', '| --- | --- |', `| Opened by | ${cell(provenance.authorLogin)}${provenance.authorIsBot ? ', a bot' : ''} |`, `| Approved by | ${approvals} |`, `| Size | ${result.fileCount} ${result.fileCount === 1 ? 'file' : 'files'}, ${result.lineCount} ${result.lineCount === 1 ? 'line' : 'lines'} |`);
+
+  const said: Array<[string, string | undefined]> = [
+    ['Job', provenance.role], ['Tool', provenance.engine], ['Model', provenance.model], ['Agent', provenance.agent],
+    ['Computer', provenance.ranOn], ['Asked for by', provenance.requestedBy], ['Asked by a', provenance.requesterKind],
+    ['Task', provenance.task], ['Cost', provenance.tier], ['Lane', provenance.lane],
+    ['Reviewed by', provenance.reviewedBy], ['Review result', provenance.reviewVerdict],
   ];
-  if (provenance.role) rows.push(['Bot Role', `\`${provenance.role}\``]);
-  if (provenance.engine) rows.push(['Engine', `\`${provenance.engine}\``]);
-  if (provenance.model) rows.push(['Model', `\`${provenance.model}\``]);
-  if (provenance.agent) rows.push(['Agent', `\`${provenance.agent}\``]);
-  if (provenance.ranOn) rows.push(['Ran On', `\`${provenance.ranOn}\``]);
-  if (provenance.requestedBy) {
-    const kind = provenance.requesterKind ? ` (${provenance.requesterKind})` : '';
-    rows.push(['Requested By', `\`${provenance.requestedBy}\`${kind}`]);
-  }
-  if (provenance.task) rows.push(['Task', `\`${provenance.task}\``]);
-  if (provenance.tier) rows.push(['Cost Tier', `\`${provenance.tier}\``]);
-  if (provenance.lane) rows.push(['Lane', `\`${provenance.lane}\``]);
-  if (provenance.reviewedBy) {
-    const verdict = provenance.reviewVerdict ? ` (${provenance.reviewVerdict})` : '';
-    rows.push(['Reviewed By', `\`${provenance.reviewedBy}\`${verdict}`]);
-  }
-  rows.push([
-    'Approvals',
-    provenance.approvers.length > 0
-      ? `${provenance.approvers.join(', ')} (${provenance.humanApprovers.length} human)`
-      : 'None',
-  ]);
-  rows.push(['Diff Size', `${result.fileCount} file(s), ${result.lineCount} line(s)`]);
+  const rows = said.filter((r): r is [string, string] => Boolean(r[1]));
+  if (rows.length > 0) out.push('', '### What the commits say', '', 'Written by whoever made the commit. GitHub does not check it.', '', '| | |', '| --- | --- |', ...rows.map(([k, v]) => `| ${k} | ${cell(v)} |`));
+  if (policy.footer) out.push('', '[BotBadge](https://project-driver.com/botbadge/) is free and open source.');
 
-  const summaryParts: string[] = [];
-  if (result.violations.length > 0) {
-    summaryParts.push('### Policy Violations');
-    for (const v of result.violations) {
-      summaryParts.push(`- ${v}`);
-    }
-    summaryParts.push('');
-  }
-  if (result.notes.length > 0) {
-    for (const n of result.notes) {
-      summaryParts.push(`- ${n}`);
-    }
-    summaryParts.push('');
-  }
-  summaryParts.push('| Field | Value |');
-  summaryParts.push('| --- | --- |');
-  for (const [k, v] of rows) {
-    summaryParts.push(`| ${k} | ${v} |`);
-  }
-
-  if (result.labels.length > 0) {
-    summaryParts.push('');
-    summaryParts.push(`**Auto-labels:** ${result.labels.map((l) => `\`${l}\``).join(', ')}`);
-  }
-
-  if (policy.footer) {
-    summaryParts.push('');
-    summaryParts.push('---');
-    summaryParts.push(
-      'Verified by [BotBadge](https://project-driver.com/botbadge/) - open-source AI agent identity and provenance for GitHub.',
-    );
-  }
-
-  const summary = summaryParts.join('\n');
-
-  const textParts: string[] = [
-    '### Active Policy',
-    `- \`require_human_approval\`: ${policy.require_human_approval}`,
-    `- \`require_provenance\`: ${policy.require_provenance}`,
-    `- \`require_separation_of_duties\`: ${policy.require_separation_of_duties}`,
-    `- \`protected_paths\`: ${policy.protected_paths.length > 0 ? policy.protected_paths.map((p) => `\`${p}\``).join(', ') : '(none)'}`,
-    `- \`max_files\`: ${policy.max_files ?? '(unlimited)'}`,
-    `- \`max_lines\`: ${policy.max_lines ?? '(unlimited)'}`,
-    `- \`auto_labels\`: ${policy.auto_labels}`,
-  ];
-
-  return {
-    title,
-    summary,
-    text: textParts.join('\n'),
-  };
+  const yes = (b: boolean) => (b ? 'Yes' : 'No');
+  const text = [
+    '### Your rules', '', 'From `.github/botbadge.yml` on the branch this will merge into.', '', '| | |', '| --- | --- |',
+    `| A person must approve every bot change | ${yes(policy.require_human_approval)} |`,
+    `| Commits must say which tool and who asked | ${yes(policy.require_provenance)} |`,
+    `| A bot cannot approve its own work | ${yes(policy.require_separation_of_duties)} |`,
+    `| Protected files | ${policy.protected_paths.length > 0 ? fileList(policy.protected_paths) : 'None'} |`,
+    `| Most files in a bot change | ${policy.max_files ?? 'No limit'} |`,
+    `| Most lines in a bot change | ${policy.max_lines ?? 'No limit'} |`,
+  ].join('\n');
+  return { title, summary: out.join('\n'), text };
 }

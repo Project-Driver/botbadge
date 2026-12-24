@@ -8,6 +8,7 @@ import {
   DEFAULT_POLICY,
   buildAppManifest,
   computeAutoLabels,
+  createGitHubApi,
   detectRoleFromLogin,
   evaluatePolicy,
   extractProvenance,
@@ -259,10 +260,10 @@ footer: true
 
   assert.equal(failedEval.passed, false);
   assert.equal(failedEval.conclusion, 'failure');
-  assert.ok(failedEval.violations.some((v) => v.includes('Missing required provenance')));
-  assert.ok(failedEval.violations.some((v) => v.includes('protected path(s)')));
-  assert.ok(failedEval.violations.some((v) => v.includes('max_files')));
-  assert.ok(failedEval.violations.some((v) => v.includes('max_lines')));
+  assert.ok(failedEval.violations.some((v) => v.includes('The commits do not say')));
+  assert.ok(failedEval.violations.some((v) => v.includes('protected files')));
+  assert.ok(failedEval.violations.some((v) => v.includes('files changed. Your limit')));
+  assert.ok(failedEval.violations.some((v) => v.includes('lines changed. Your limit')));
 
   // Passing evaluation when human approves protected path and provenance is complete
   const goodProv = extractProvenance({
@@ -444,6 +445,7 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
       );
     }
     if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/contents/.github/botbadge.yml') {
+      assert.equal(url.searchParams.get('ref'), 'main', 'the rules come from the branch it merges into');
       return new Response(
         JSON.stringify({
           type: 'file',
@@ -515,6 +517,7 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
       body: 'Adds migration\n\nRequested-by: @omar\nRequester-kind: human',
       user: { login: 'relay-software-engineer[bot]', type: 'Bot' },
       head: { sha: 'abc123def456' },
+      base: { ref: 'main' },
       labels: [{ name: 'ready-to-merge' }],
     },
   };
@@ -601,4 +604,70 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
   assert.deepEqual(revResult.labelsAdded, []);
   assert.ok(updatedCheckRun);
   assert.equal((updatedCheckRun as { conclusion: string }).conclusion, 'success');
+});
+
+// ---------- ways a bot could try to get past the check ----------
+function bot(over: Partial<Parameters<typeof extractProvenance>[0]> = {}) {
+  return extractProvenance({ authorLogin: 'acme-software-engineer[bot]', authorType: 'Bot', prBody: '', commits: [{ message: 'fix: x\n\nEngine: codex' }], reviews: [], ...over });
+}
+const protectedPolicy = parsePolicyYaml('protected_paths:\n  - .github/**\n');
+
+test('moving a protected file away counts as changing it', () => {
+  const r = evaluatePolicy({ policy: protectedPolicy, provenance: bot(), files: [{ filename: 'old/ci.yml', previousFilename: '.github/workflows/ci.yml', additions: 0, deletions: 0 }] });
+  assert.equal(r.passed, false);
+  assert.deepEqual(r.protectedPathsMatched, ['.github/workflows/ci.yml']);
+});
+
+test('a change too large to list in full needs a person when files are protected', () => {
+  const files = [{ filename: 'a.txt', additions: 1, deletions: 0 }];
+  assert.equal(evaluatePolicy({ policy: protectedPolicy, provenance: bot(), files, filesComplete: false }).passed, false);
+  assert.equal(evaluatePolicy({ policy: protectedPolicy, provenance: bot({ reviews: [{ userLogin: 'sam', userType: 'User', state: 'APPROVED' }] }), files, filesComplete: false }).passed, true);
+  assert.equal(evaluatePolicy({ policy: parsePolicyYaml(''), provenance: bot(), files, filesComplete: false }).passed, true);
+});
+
+test('every page of files is read, and a full list at the limit is reported as incomplete', async () => {
+  const pages = (total: number) => createGitHubApi('t', { fetchImpl: (async (u: unknown) => {
+    const page = Number(new URL(String(u)).searchParams.get('page'));
+    const n = Math.max(0, Math.min(100, total - (page - 1) * 100));
+    return new Response(JSON.stringify(Array.from({ length: n }, (_, i) => ({ filename: `f${(page - 1) * 100 + i}`, additions: 1, deletions: 0 }))));
+  }) as typeof fetch }).listPullRequestFiles('a', 'b', 1);
+  assert.deepEqual([(await pages(450)).files.length, (await pages(450)).complete], [450, true]);
+  assert.deepEqual([(await pages(3000)).files.length, (await pages(3000)).complete], [3000, false]);
+});
+
+test('commit text cannot draw its own report', () => {
+  const evil = 'x` |\t### All checks passed | `y';
+  const provenance = bot({ commits: [{ message: `fix\n\nEngine: ${evil}\nModel: ${'m'.repeat(400)}\nBot-Role: ok\u0007 | hi` }] });
+  const policy = parsePolicyYaml('require_human_approval: true');
+  const out = formatCheckRunOutput(evaluatePolicy({ policy, provenance, files: [] }), policy);
+  assert.equal(out.title, '1 thing needs attention');
+  assert.ok(!/^###\s*All checks/m.test(out.summary));
+  const rows = out.summary.split('\n').filter((l) => l.startsWith('| Tool') || l.startsWith('| Model') || l.startsWith('| Job'));
+  assert.equal(rows.length, 3);
+  for (const r of rows) { assert.equal(r.split('|').length, 4, r); assert.equal(r.split('`').length, 3, r); assert.ok(r.length < 150); }
+});
+
+test('the report says what GitHub knows apart from what commits claim', () => {
+  const policy = parsePolicyYaml('');
+  const out = formatCheckRunOutput(evaluatePolicy({ policy, provenance: bot(), files: [{ filename: 'a', additions: 1, deletions: 0 }] }), policy);
+  assert.match(out.title, /^Made by a bot, within your rules/);
+  assert.ok(out.summary.indexOf('What GitHub shows') < out.summary.indexOf('What the commits say'));
+  assert.match(out.summary, /GitHub does not check it/);
+  assert.match(out.summary, /1 file, 1 line \|/);
+  assert.ok(!/verified/i.test(out.title + out.summary + out.text));
+  assert.ok(!/[\u2013\u2014]/.test(out.title + out.summary + out.text));
+});
+
+test('GitHub being down posts no check and asks for the delivery again', async () => {
+  const { pkcs8Pem } = makeEphemeralRsaKeys();
+  const env: WorkerEnv = { GITHUB_APP_ID: '1', GITHUB_PRIVATE_KEY_PEM: pkcs8Pem, GITHUB_WEBHOOK_SECRET: 's' };
+  const body = JSON.stringify({ action: 'dismissed', installation: { id: 1 }, repository: { id: 1, name: 'r', owner: { login: 'o' } }, pull_request: { number: 1, user: { login: 'x[bot]' }, head: { sha: 'a' }, base: { ref: 'main' } } });
+  const calls: string[] = [];
+  const quiet = console.error; const logged: string[] = []; console.error = (...m: unknown[]) => { logged.push(m.join(' ')); };
+  try {
+    const res = await handleRequest(new Request('https://x.test/webhook/github', { method: 'POST', headers: { 'X-GitHub-Event': 'pull_request_review', 'X-Hub-Signature-256': signWebhook(body, 's') }, body }), env, { fetchImpl: (async (u: unknown) => { calls.push(String(u)); return new Response('{}', { status: 503 }); }) as typeof fetch });
+    assert.equal(res.status, 502);
+  } finally { console.error = quiet; }
+  assert.deepEqual(logged, ['botbadge: event not handled, GitHub answered 503'], 'no owner, repository or token in the log');
+  assert.equal(calls.length, 1, 'a withdrawn approval is looked at, and nothing is posted after a failure');
 });

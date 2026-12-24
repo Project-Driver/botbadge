@@ -32,7 +32,7 @@ export interface UpsertCheckRunParams {
 
 export interface GitHubApiClient {
   fetchPolicyFile(owner: string, repo: string, ref: string): Promise<string | null>;
-  listPullRequestFiles(owner: string, repo: string, pullNumber: number): Promise<PullRequestFile[]>;
+  listPullRequestFiles(owner: string, repo: string, pullNumber: number): Promise<{ files: PullRequestFile[]; complete: boolean }>;
   listPullRequestCommits(owner: string, repo: string, pullNumber: number): Promise<CommitSummary[]>;
   listPullRequestReviews(owner: string, repo: string, pullNumber: number): Promise<ReviewSummary[]>;
   upsertCheckRun(owner: string, repo: string, params: UpsertCheckRunParams): Promise<{ id: number }>;
@@ -71,7 +71,7 @@ export function createGitHubApi(
         Authorization: `Bearer ${token}`,
         Accept: 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
-        'User-Agent': 'botbadge-app/0.1.0',
+        'User-Agent': 'botbadge-app/0.2.0',
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -103,26 +103,29 @@ export function createGitHubApi(
       return data.content;
     },
 
+    // GitHub lists at most 3,000 files for a pull request: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
+    // `complete` is false at that limit, so the policy can stop instead of trusting a partial list.
     async listPullRequestFiles(owner, repo, pullNumber) {
       const out: PullRequestFile[] = [];
-      for (let page = 1; page <= 3; page++) {
+      for (let page = 1; page <= 30; page++) {
         const items = await requestJson<
-          Array<{ filename: string; additions?: number; deletions?: number }>
+          Array<{ filename: string; previous_filename?: string; additions?: number; deletions?: number }>
         >(
           'GET',
           `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${pullNumber}/files?per_page=100&page=${page}`,
         );
-        if (!items || items.length === 0) break;
+        if (!items || items.length === 0) return { files: out, complete: true };
         for (const item of items) {
           out.push({
             filename: item.filename,
+            previousFilename: item.previous_filename,
             additions: typeof item.additions === 'number' ? item.additions : 0,
             deletions: typeof item.deletions === 'number' ? item.deletions : 0,
           });
         }
-        if (items.length < 100) break;
+        if (items.length < 100) return { files: out, complete: true };
       }
-      return out;
+      return { files: out, complete: false };
     },
 
     async listPullRequestCommits(owner, repo, pullNumber) {
