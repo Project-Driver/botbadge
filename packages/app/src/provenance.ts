@@ -125,6 +125,9 @@ export function parseTrailers(text: string | null | undefined): TrailerMap {
   return out;
 }
 
+/** Commit text shown inside a sentence: no line breaks and no markdown of its own. */
+const plain = (v: string): string => v.replace(/[\u0000-\u001f\u007f\u2028\u2029`|<>*_()#!]+/g, ' ').trim().slice(0, 80);
+
 function isPlaceholderEngine(value: string | undefined): boolean {
   if (!value) return true;
   const v = value.trim().toLowerCase();
@@ -237,7 +240,7 @@ export function extractProvenance(input: ProvenanceInput): ProvenanceReport {
       (reviewerRole && authorActorSet.has(reviewerRole))
     ) {
       separationOfDutiesViolations.push(
-        `Separation-of-duties conflict: PR author/role matches Reviewed-by trailer (${reviewedBy})`,
+        `The commits name the same bot as author and reviewer: ${plain(reviewedBy)}`,
       );
     }
   }
@@ -256,7 +259,7 @@ export function extractProvenance(input: ProvenanceInput): ProvenanceReport {
 
     if (sameLogin || sameCommitBot || sameRole || sameAgent) {
       separationOfDutiesViolations.push(
-        `Separation-of-duties conflict: approving reviewer (${approver}) matches PR author/role (${role ?? authorLogin})`,
+        `A bot approved its own work: ${plain(approver)}`,
       );
     }
   }
