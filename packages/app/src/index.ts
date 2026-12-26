@@ -17,6 +17,7 @@ export {
   extractProvenance,
   isBotLogin,
   normalizeActor,
+  parseAllTrailers,
   parseTrailers,
   stripBotSuffix,
   type CommitSummary,
@@ -25,6 +26,7 @@ export {
   type ProvenanceReport,
   type ReviewSummary,
   type TrailerKey,
+  type TrailerListMap,
   type TrailerMap,
 } from './provenance.js';
 

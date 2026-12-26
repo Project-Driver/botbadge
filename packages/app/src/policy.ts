@@ -40,6 +40,8 @@ export interface PolicyEvaluationInput {
   files: PullRequestFile[];
   /** False when GitHub could not list every changed file. */
   filesComplete?: boolean;
+  /** False when GitHub could not list every commit (250-commit limit or count mismatch). */
+  commitsComplete?: boolean;
   /** False when the review list hit the pagination cap and later reviews may be missing. */
   reviewsComplete?: boolean;
 }
@@ -166,31 +168,89 @@ export function parsePolicyYaml(yaml: string | null | undefined): BotBadgePolicy
 
   const lines = yaml.split(/\r?\n/);
   const errors: string[] = [];
+  const seenKeys = new Set<string>();
   let currentArrayKey: 'protected_paths' | null = null;
+  let currentArrayIgnore = false;
+  let currentListIndent: number | null = null;
+  let sawContent = false;
+  let sawDocumentStart = false;
+  let sawDocumentEnd = false;
 
   for (let i = 0; i < lines.length; i++) {
     const lineNumber = i + 1;
     const rawLine = lines[i];
     const trimmedNoComment = stripInlineComment(rawLine);
     if (!trimmedNoComment) continue;
-    if (trimmedNoComment === '---' || trimmedNoComment === '...') {
+
+    const leadingWs = rawLine.match(/^[ \t]*/)?.[0] ?? '';
+    if (leadingWs.includes('\t')) {
       currentArrayKey = null;
+      currentArrayIgnore = false;
+      currentListIndent = null;
+      errors.push(`Line ${lineNumber}: tabs are not allowed for indentation in .github/botbadge.yml.`);
+      continue;
+    }
+    const indent = leadingWs.length;
+
+    if (sawDocumentEnd) {
+      errors.push(`Line ${lineNumber}: unexpected content after YAML document end marker.`);
       continue;
     }
 
-    // Block list item: supports both indented ("  - .github/**") and valid zero-indented ("- .github/**") YAML.
-    const listMatch = rawLine.match(/^\s*-(?:\s+(.*))?$/);
+    if (trimmedNoComment === '---') {
+      if (indent !== 0 || sawContent || sawDocumentStart) {
+        errors.push(`Line ${lineNumber}: unexpected YAML document separator.`);
+      }
+      sawDocumentStart = true;
+      currentArrayKey = null;
+      currentArrayIgnore = false;
+      currentListIndent = null;
+      continue;
+    }
+    if (trimmedNoComment === '...') {
+      if (indent !== 0) {
+        errors.push(`Line ${lineNumber}: unexpected indentation on YAML document end marker.`);
+      }
+      currentArrayKey = null;
+      currentArrayIgnore = false;
+      currentListIndent = null;
+      sawDocumentEnd = true;
+      continue;
+    }
+
+    sawContent = true;
+
+    // Block list item: supports both indented ("  - .github/**") and valid zero-indented ("- .github/**") YAML,
+    // requiring consistent indentation across all items in the sequence.
+    const listMatch = rawLine.match(/^([ ]*)-(?:[ \t]+(.*))?$/);
     if (listMatch) {
       if (currentArrayKey === 'protected_paths') {
-        const itemClean = stripInlineComment(listMatch[1] ?? '');
+        if (currentListIndent === null) {
+          currentListIndent = indent;
+        } else if (indent !== currentListIndent) {
+          errors.push(`Line ${lineNumber}: inconsistent list indentation under protected_paths.`);
+          continue;
+        }
+        const itemClean = stripInlineComment(listMatch[2] ?? '');
         if (!itemClean) {
           errors.push(`Line ${lineNumber}: empty entry under protected_paths.`);
         } else if (hasUnclosedQuote(itemClean)) {
           errors.push(`Line ${lineNumber}: unclosed quote under protected_paths.`);
+        } else if (
+          itemClean === '-' ||
+          itemClean.startsWith('- ') ||
+          (!itemClean.startsWith('"') &&
+            !itemClean.startsWith("'") &&
+            /^[A-Za-z_][A-Za-z0-9_-]*:(?:\s|$)/.test(itemClean))
+        ) {
+          errors.push(`Line ${lineNumber}: nested YAML structure is not allowed under protected_paths.`);
         } else {
           const val = unquoteScalar(itemClean);
-          if (val) policy.protected_paths.push(val);
-          else errors.push(`Line ${lineNumber}: empty entry under protected_paths.`);
+          if (!val) {
+            errors.push(`Line ${lineNumber}: empty entry under protected_paths.`);
+          } else if (!currentArrayIgnore) {
+            policy.protected_paths.push(val);
+          }
         }
       } else {
         errors.push(`Line ${lineNumber}: list entry is not under protected_paths.`);
@@ -198,17 +258,36 @@ export function parsePolicyYaml(yaml: string | null | undefined): BotBadgePolicy
       continue;
     }
 
-    // Top-level key: value
-    const kvMatch = trimmedNoComment.match(/^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$/);
+    // Any non-list line ends the active block list.
+    currentArrayKey = null;
+    currentArrayIgnore = false;
+    currentListIndent = null;
+
+    // Top-level mapping keys must start at column 0 (no nested or mis-indented mappings).
+    if (indent !== 0) {
+      errors.push(`Line ${lineNumber}: unexpected indentation in .github/botbadge.yml.`);
+      continue;
+    }
+
+    // Top-level key: value (colon must be followed by whitespace or end-of-line)
+    const kvMatch = trimmedNoComment.match(/^([A-Za-z_][A-Za-z0-9_-]*):(?:\s+(.*))?$/);
     if (!kvMatch) {
-      currentArrayKey = null;
       errors.push(`Line ${lineNumber}: could not read this line in .github/botbadge.yml.`);
       continue;
     }
 
     const key = kvMatch[1].trim().toLowerCase().replace(/-/g, '_');
-    const rawVal = kvMatch[2].trim();
-    currentArrayKey = null;
+    const rawVal = (kvMatch[2] ?? '').trim();
+
+    if (seenKeys.has(key)) {
+      errors.push(`Line ${lineNumber}: duplicate rule '${key}'.`);
+      if (key === 'protected_paths' && rawVal === '') {
+        currentArrayKey = 'protected_paths';
+        currentArrayIgnore = true;
+      }
+      continue;
+    }
+    seenKeys.add(key);
 
     switch (key) {
       case 'require_human_approval': {
@@ -407,6 +486,16 @@ export function evaluatePolicy(input: PolicyEvaluationInput): PolicyEvaluationRe
     violations.push(...provenance.separationOfDutiesViolations);
   }
 
+  // Fail closed before classifying human vs bot when GitHub's 250-commit limit or count mismatch
+  // prevented reading the full commit history: hidden commits could contain bot actors or trailers.
+  const commitsComplete =
+    input.commitsComplete !== false && provenance.commitsComplete !== false;
+  if (!commitsComplete) {
+    violations.push(
+      'This pull request has too many commits to read in full, so bot authors and self-approval rules cannot be checked completely.',
+    );
+  }
+
   if (provenance.isAgentPr) {
     if (policy.errors && policy.errors.length > 0) {
       violations.push(
@@ -463,11 +552,22 @@ export function evaluatePolicy(input: PolicyEvaluationInput): PolicyEvaluationRe
         `${lineCount} lines changed. Your limit for a bot is ${policy.max_lines}.`,
       );
     }
-  } else {
+  } else if (commitsComplete) {
     notes.push('No bot found in this pull request, so there is nothing to check.');
     if (policy.errors && policy.errors.length > 0) {
       notes.push(
         `Your .github/botbadge.yml on the base branch has a formatting error (${policy.errors[0]}). Bot pull requests will fail until it is fixed.`,
+      );
+    }
+  } else {
+    if (policy.errors && policy.errors.length > 0) {
+      violations.push(
+        `Your .github/botbadge.yml could not be read cleanly, so bot changes are stopped until it is fixed: ${policy.errors.slice(0, 5).join(' ')}`,
+      );
+    }
+    if (input.reviewsComplete === false) {
+      violations.push(
+        'This pull request has too many reviews to read in full, so approvals and self-approval rules cannot be checked completely.',
       );
     }
   }

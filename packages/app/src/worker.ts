@@ -124,6 +124,7 @@ interface PullRequestPayload {
   pull_request?: {
     number?: number;
     body?: string | null;
+    commits?: number;
     user?: { login?: string; type?: string };
     head?: { sha?: string };
     base?: { ref?: string };
@@ -190,10 +191,10 @@ async function processPullRequestEvent(
 
   // The rules come from the branch this will merge into. Read from the pull request itself, a bot could loosen the rules
   // in the same change they are meant to check.
-  const [policyYaml, changed, commits, reviewList] = await Promise.all([
+  const [policyYaml, changed, commitList, reviewList] = await Promise.all([
     gh.fetchPolicyFile(owner, repoName, baseRef),
     gh.listPullRequestFiles(owner, repoName, pullNumber),
-    gh.listPullRequestCommits(owner, repoName, pullNumber),
+    gh.listPullRequestCommits(owner, repoName, pullNumber, pr?.commits),
     gh.listPullRequestReviews(owner, repoName, pullNumber),
   ]);
 
@@ -202,7 +203,8 @@ async function processPullRequestEvent(
     authorLogin,
     authorType: pr?.user?.type,
     prBody: pr?.body,
-    commits,
+    commits: commitList.commits,
+    commitsComplete: commitList.complete,
     reviews: reviewList.reviews,
   });
 
@@ -211,6 +213,7 @@ async function processPullRequestEvent(
     provenance,
     files: changed.files,
     filesComplete: changed.complete,
+    commitsComplete: commitList.complete,
     reviewsComplete: reviewList.complete,
   });
   const output = formatCheckRunOutput(evaluation, policy);

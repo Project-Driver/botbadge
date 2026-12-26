@@ -270,25 +270,49 @@ export interface VerifyResult {
   rev: string;
   author: string;
   trailers: Record<string, string>;
+  allTrailers?: Record<string, string[]>;
   issues: string[];
 }
 
 export function verifyCommit(rev = 'HEAD', cwd = process.cwd(), strict = false): VerifyResult {
-  const result = spawnSync('git', ['log', '-1', '--format=%an%n%B', rev], { cwd, encoding: 'utf8' });
+  const result = spawnSync('git', ['log', '-1', '--format=%an%n%ae%n%cn%n%ce%n%B', rev], { cwd, encoding: 'utf8' });
   if (result.status !== 0) {
     return { ok: false, rev, author: '', trailers: {}, issues: [`Cannot read commit '${rev}'`] };
   }
   const lines = result.stdout.split(/\r?\n/);
   const author = (lines[0] ?? '').trim();
-  const body = lines.slice(1);
+  const authorEmail = (lines[1] ?? '').trim();
+  const committer = (lines[2] ?? '').trim();
+  const committerEmail = (lines[3] ?? '').trim();
+  const body = lines.slice(4);
   const trailers: Record<string, string> = {};
-  const keys = ['Bot-Role', 'Ran-on', 'Engine', 'Model', 'Agent', 'Lane', 'Requested-by', 'Requester-kind', 'Task', 'Tier', 'Reviewed-by', 'Review-verdict'];
+  const allTrailers: Record<string, string[]> = {};
+  const keys = [
+    'Bot-Role',
+    'Ran-on',
+    'Engine',
+    'Model',
+    'Agent',
+    'Lane',
+    'Requested-by',
+    'Requester-kind',
+    'Task',
+    'Tier',
+    'Reviewed-by',
+    'Review-verdict',
+    'Co-authored-by',
+  ];
   const keyMap = new Map(keys.map(k => [k.toLowerCase(), k]));
-  for (const line of body) {
-    const m = line.match(/^([A-Za-z-]+):\s*(.+)$/);
+  for (const rawLine of body) {
+    const m = rawLine.trim().match(/^([A-Za-z][A-Za-z-]+):\s*(.+)$/);
     if (!m) continue;
     const canon = keyMap.get(m[1].toLowerCase());
-    if (canon) trailers[canon] = m[2].trim();
+    if (!canon) continue;
+    const value = m[2].trim();
+    if (!value) continue;
+    trailers[canon] = value;
+    if (allTrailers[canon]) allTrailers[canon].push(value);
+    else allTrailers[canon] = [value];
   }
   const issues: string[] = [];
   const normActor = (v: string) => v.trim().replace(/\[bot\]$/i, '').replace(/^@/, '').toLowerCase();
@@ -299,19 +323,58 @@ export function verifyCommit(rev = 'HEAD', cwd = process.cwd(), strict = false):
     }
     return '';
   };
-  const reviewerRaw = (trailers['Reviewed-by'] ?? '').trim();
-  if (reviewerRaw) {
-    const reviewerNorm = normActor(reviewerRaw);
-    const reviewerRole = roleFrom(reviewerRaw);
+  const extractEmailActor = (email: string): string => {
+    const at = email.indexOf('@');
+    if (at <= 0) return '';
+    const local = email.slice(0, at).trim();
+    const domain = email.slice(at + 1).trim().toLowerCase();
+    if (domain === 'users.noreply.github.com') return local.replace(/^\d+\+/, '').trim();
+    return local.toLowerCase().endsWith('[bot]') ? local : '';
+  };
+  const extractCoAuthorActors = (raw: string): string[] => {
+    const out: string[] = [];
+    const emailMatch = raw.match(/<([^>]+)>/);
+    const namePart = (emailMatch ? raw.slice(0, emailMatch.index) : raw).trim();
+    if (namePart) out.push(namePart);
+    if (emailMatch) {
+      const emailActor = extractEmailActor(emailMatch[1].trim());
+      if (emailActor) out.push(emailActor);
+    }
+    return out;
+  };
+  const reviewedByList = allTrailers['Reviewed-by'] ?? [];
+  if (reviewedByList.length > 0) {
     const actorSet = new Set<string>();
-    for (const v of [author, trailers['Bot-Role'] ?? '', trailers['Agent'] ?? '']) {
+    const addActor = (v: string) => {
       const n = normActor(v);
       if (n) actorSet.add(n);
       const r = roleFrom(v);
       if (r) actorSet.add(r);
+    };
+    addActor(author);
+    const authorEmailActor = extractEmailActor(authorEmail);
+    if (authorEmailActor) addActor(authorEmailActor);
+    if (committer.toLowerCase().endsWith('[bot]')) addActor(committer);
+    const committerEmailActor = extractEmailActor(committerEmail);
+    if (committerEmailActor && committerEmailActor.toLowerCase().endsWith('[bot]')) {
+      addActor(committerEmailActor);
     }
-    if (actorSet.has(reviewerNorm) || (reviewerRole && actorSet.has(reviewerRole))) {
-      issues.push(`Separation-of-duties violation: commit author/role matches Reviewed-by (${trailers['Reviewed-by']})`);
+    for (const v of allTrailers['Bot-Role'] ?? []) addActor(v);
+    for (const v of allTrailers['Agent'] ?? []) addActor(v);
+    for (const rawCoAuthor of allTrailers['Co-authored-by'] ?? []) {
+      for (const actor of extractCoAuthorActors(rawCoAuthor)) addActor(actor);
+    }
+    const seenReviewers = new Set<string>();
+    for (const reviewerRaw of reviewedByList) {
+      const reviewerNorm = normActor(reviewerRaw);
+      const reviewerRole = roleFrom(reviewerRaw);
+      if (actorSet.has(reviewerNorm) || (reviewerRole && actorSet.has(reviewerRole))) {
+        const dedupKey = reviewerNorm || reviewerRaw.toLowerCase();
+        if (!seenReviewers.has(dedupKey)) {
+          seenReviewers.add(dedupKey);
+          issues.push(`Separation-of-duties violation: commit author/role matches Reviewed-by (${reviewerRaw})`);
+        }
+      }
     }
   }
   if (strict) {
@@ -319,7 +382,7 @@ export function verifyCommit(rev = 'HEAD', cwd = process.cwd(), strict = false):
       if (!trailers[req]) issues.push(`Missing required trailer: ${req}`);
     }
   }
-  return { ok: issues.length === 0, rev, author, trailers, issues };
+  return { ok: issues.length === 0, rev, author, trailers, allTrailers, issues };
 }
 
 export interface AuditSummary {

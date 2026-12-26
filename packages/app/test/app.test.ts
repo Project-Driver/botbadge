@@ -19,6 +19,7 @@ import {
   isManagedBotBadgeLabel,
   matchGlob,
   mintAppJwt,
+  parseAllTrailers,
   parsePolicyYaml,
   parseTrailers,
   timingSafeEqualBytes,
@@ -1040,4 +1041,348 @@ test('docs/index.html has real links, valid CLI commands, accurate pause wording
   // Pause description must not overstate instant GitHub revocation without GitHub Settings suspend.
   assert.ok(!html.includes('switches a misbehaving bot off on GitHub at once'));
   assert.ok(html.includes('GitHub Settings'));
+});
+
+test('listPullRequestCommits detects 250-commit cap and count mismatch, and policy fails closed before classification', async () => {
+  const fetchCommits = (total: number, expectedCount?: number, pageCap = 250) =>
+    createGitHubApi('t', {
+      fetchImpl: (async (u: unknown) => {
+        const page = Number(new URL(String(u)).searchParams.get('page'));
+        const start = (page - 1) * 100;
+        const available = Math.min(total, pageCap);
+        const n = Math.max(0, Math.min(100, available - start));
+        return new Response(
+          JSON.stringify(
+            Array.from({ length: n }, (_, i) => ({
+              sha: `sha-${start + i}`,
+              author: { login: 'alice', type: 'User' },
+              commit: { message: `chore: commit ${start + i}` },
+            })),
+          ),
+        );
+      }) as typeof fetch,
+    }).listPullRequestCommits('a', 'b', 1, expectedCount);
+
+  // Under 250 commits with matching count (or omitted count) is complete.
+  const ok249 = await fetchCommits(249, 249);
+  assert.equal(ok249.commits.length, 249);
+  assert.equal(ok249.complete, true);
+
+  const ok249NoExpected = await fetchCommits(249);
+  assert.equal(ok249NoExpected.commits.length, 249);
+  assert.equal(ok249NoExpected.complete, true);
+
+  // 250-commit GitHub REST cap hit fails closed whether expectedCount is omitted, 250, or >250.
+  const cap250 = await fetchCommits(260);
+  assert.equal(cap250.commits.length, 250);
+  assert.equal(cap250.complete, false);
+
+  const capExact250 = await fetchCommits(250, 250);
+  assert.equal(capExact250.commits.length, 250);
+  assert.equal(capExact250.complete, false);
+
+  const cap260WithCount = await fetchCommits(260, 260);
+  assert.equal(cap260WithCount.commits.length, 250);
+  assert.equal(cap260WithCount.complete, false);
+
+  // Pagination cap hit (3 full pages of 100 without short page) fails closed.
+  const pageCap300 = await fetchCommits(300, undefined, 300);
+  assert.equal(pageCap300.commits.length, 300);
+  assert.equal(pageCap300.complete, false);
+
+  // Count mismatch fails closed even under 250 commits.
+  const mismatchLow = await fetchCommits(5, 12);
+  assert.equal(mismatchLow.commits.length, 5);
+  assert.equal(mismatchLow.complete, false);
+
+  const mismatchHigh = await fetchCommits(5, 3);
+  assert.equal(mismatchHigh.commits.length, 5);
+  assert.equal(mismatchHigh.complete, false);
+
+  // Human-opened PR with only human commits in the first 250 must STILL fail closed (cannot bypass bot detection).
+  const humanLookingTruncated = extractProvenance({
+    authorLogin: 'alice',
+    authorType: 'User',
+    prBody: 'Big refactor',
+    commits: cap250.commits,
+    commitsComplete: cap250.complete,
+    reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }],
+  });
+  assert.equal(humanLookingTruncated.isAgentPr, false);
+  assert.equal(humanLookingTruncated.commitsComplete, false);
+
+  const evalFromProvenance = evaluatePolicy({
+    policy: DEFAULT_POLICY,
+    provenance: humanLookingTruncated,
+    files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
+  });
+  assert.equal(evalFromProvenance.passed, false);
+  assert.equal(evalFromProvenance.conclusion, 'failure');
+  assert.ok(evalFromProvenance.violations.some((v) => v.includes('too many commits')));
+  assert.ok(!evalFromProvenance.notes.some((n) => n.includes('No bot found')));
+
+  const out = formatCheckRunOutput(evalFromProvenance, DEFAULT_POLICY);
+  assert.ok(!/verified/i.test(out.title + out.summary + out.text));
+  assert.ok(!/[\u2013\u2014]/.test(out.title + out.summary + out.text));
+
+  // End-to-end webhook test: human-opened PR with commits count mismatch fails closed with a failure Check Run.
+  const { pkcs8Pem } = makeEphemeralRsaKeys();
+  const secret = 'commits-trunc-secret';
+  const env: WorkerEnv = {
+    GITHUB_APP_ID: '551122',
+    GITHUB_PRIVATE_KEY_PEM: pkcs8Pem,
+    GITHUB_WEBHOOK_SECRET: secret,
+    GITHUB_API_BASE: 'https://api.github.test',
+  };
+  let postedConclusion = '';
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (method === 'POST' && url.pathname === '/app/installations/12/access_tokens') {
+      return new Response(JSON.stringify({ token: 'ghs_tok', expires_at: '2026-12-26T12:00:00Z' }), { status: 201 });
+    }
+    if (method === 'GET' && url.pathname.endsWith('/contents/.github/botbadge.yml')) {
+      return new Response(null, { status: 404 });
+    }
+    if (method === 'GET' && url.pathname.endsWith('/pulls/9/files')) {
+      return new Response(JSON.stringify([{ filename: 'src/a.ts', additions: 2, deletions: 0 }]), { status: 200 });
+    }
+    if (method === 'GET' && url.pathname.endsWith('/pulls/9/commits')) {
+      return new Response(
+        JSON.stringify([{ sha: 'c1', author: { login: 'alice', type: 'User' }, commit: { message: 'human commit' } }]),
+        { status: 200 },
+      );
+    }
+    if (method === 'GET' && url.pathname.endsWith('/pulls/9/reviews')) {
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    if (method === 'GET' && url.pathname.endsWith('/commits/c1/check-runs')) {
+      return new Response(JSON.stringify({ check_runs: [] }), { status: 200 });
+    }
+    if (method === 'POST' && url.pathname.endsWith('/check-runs')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { conclusion: string };
+      postedConclusion = body.conclusion;
+      return new Response(JSON.stringify({ id: 909 }), { status: 201 });
+    }
+    throw new Error(`Unexpected ${method} ${url.toString()}`);
+  };
+  const payload = JSON.stringify({
+    action: 'opened',
+    installation: { id: 12 },
+    repository: { id: 34, name: 'app', owner: { login: 'acme' } },
+    pull_request: {
+      number: 9,
+      body: 'Normal human PR',
+      commits: 260,
+      user: { login: 'alice', type: 'User' },
+      head: { sha: 'c1' },
+      base: { ref: 'main' },
+      labels: [],
+    },
+  });
+  const res = await handleRequest(
+    new Request('https://botbadge.example.com/webhook/github', {
+      method: 'POST',
+      headers: { 'X-GitHub-Event': 'pull_request', 'X-Hub-Signature-256': signWebhook(payload, secret) },
+      body: payload,
+    }),
+    env,
+    { fetchImpl: mockFetch },
+  );
+  assert.equal(res.status, 200);
+  const json = (await res.json()) as { conclusion: string; violations: string[] };
+  assert.equal(json.conclusion, 'failure');
+  assert.equal(postedConclusion, 'failure');
+  assert.ok(json.violations.some((v) => v.includes('too many commits')));
+});
+
+test('duplicate Agent, Bot-Role, Co-authored-by, and Reviewed-by trailers preserve all actors and block self-approval', () => {
+  const all = parseAllTrailers([
+    'feat: multi actor',
+    '',
+    'Agent: relay-code-reviewer',
+    'Agent: other-agent',
+    'Bot-Role: code-reviewer',
+    'Bot-Role: helper',
+    'Co-authored-by: acme-release-engineer[bot] <42+acme-release-engineer[bot]@users.noreply.github.com>',
+    'Co-authored-by: helper-bot[bot] <43+helper-bot[bot]@users.noreply.github.com>',
+    'Reviewed-by: relay-software-engineer[bot]',
+    'Reviewed-by: independent-reviewer[bot]',
+  ].join('\n'));
+  assert.deepEqual(all['Agent'], ['relay-code-reviewer', 'other-agent']);
+  assert.deepEqual(all['Bot-Role'], ['code-reviewer', 'helper']);
+  assert.equal(all['Co-authored-by']?.length, 2);
+  assert.deepEqual(all['Reviewed-by'], ['relay-software-engineer[bot]', 'independent-reviewer[bot]']);
+
+  // 1. Duplicate Agent trailer in one commit: first names the approving reviewer, second tries to overwrite it.
+  const dupAgent = extractProvenance({
+    authorLogin: 'alice',
+    authorType: 'User',
+    commits: [
+      {
+        message: 'feat: dup agent\n\nAgent: relay-code-reviewer\nAgent: other-agent\nEngine: codex',
+      },
+    ],
+    reviews: [{ userLogin: 'relay-code-reviewer[bot]', userType: 'Bot', state: 'APPROVED' }],
+  });
+  assert.equal(dupAgent.isAgentPr, true);
+  assert.equal(dupAgent.separationOfDutiesViolations.length, 1);
+  assert.match(dupAgent.separationOfDutiesViolations[0], /relay-code-reviewer\[bot\]/);
+
+  // 2. Duplicate Bot-Role trailer in one commit: first is code-reviewer, second is helper.
+  const dupRole = extractProvenance({
+    authorLogin: 'alice',
+    authorType: 'User',
+    commits: [
+      {
+        message: 'feat: dup role\n\nBot-Role: code-reviewer\nBot-Role: helper\nEngine: codex',
+      },
+    ],
+    reviews: [{ userLogin: 'acme-code-reviewer[bot]', userType: 'Bot', state: 'APPROVED' }],
+  });
+  assert.equal(dupRole.separationOfDutiesViolations.length, 1);
+  assert.match(dupRole.separationOfDutiesViolations[0], /acme-code-reviewer\[bot\]/);
+
+  // 3. Duplicate Co-authored-by trailers: first co-author bot approves the PR.
+  const dupCoAuthor = extractProvenance({
+    authorLogin: 'alice',
+    authorType: 'User',
+    commits: [
+      {
+        message: [
+          'feat: co-authored by bot',
+          '',
+          'Co-authored-by: Relay Reviewer <77+relay-code-reviewer[bot]@users.noreply.github.com>',
+          'Co-authored-by: Helper Bot <78+helper-bot[bot]@users.noreply.github.com>',
+        ].join('\n'),
+      },
+    ],
+    reviews: [{ userLogin: 'relay-code-reviewer[bot]', userType: 'Bot', state: 'APPROVED' }],
+  });
+  assert.equal(dupCoAuthor.isAgentPr, true);
+  assert.equal(dupCoAuthor.separationOfDutiesViolations.length, 1);
+
+  // 4. Duplicate Reviewed-by trailers: first self-reviews, second names a clean reviewer.
+  const dupReviewedBy = extractProvenance({
+    authorLogin: 'relay-software-engineer[bot]',
+    authorType: 'Bot',
+    commits: [
+      {
+        message: [
+          'feat: dup reviewed-by',
+          '',
+          'Bot-Role: software-engineer',
+          'Reviewed-by: relay-software-engineer[bot]',
+          'Reviewed-by: relay-code-reviewer[bot]',
+        ].join('\n'),
+      },
+    ],
+    reviews: [{ userLogin: 'relay-code-reviewer[bot]', userType: 'Bot', state: 'APPROVED' }],
+  });
+  assert.equal(dupReviewedBy.separationOfDutiesViolations.length, 1);
+  assert.match(dupReviewedBy.separationOfDutiesViolations[0], /relay-software-engineer\[bot\]/);
+
+  // 5. Authenticated GitHub identities (commit authorLogin and bot committerLogin) stay in the App actor set.
+  const authCommitAuthor = extractProvenance({
+    authorLogin: 'bob',
+    authorType: 'User',
+    commits: [
+      {
+        message: 'feat: commit by alice\n\nBot-Role: software-engineer',
+        authorLogin: 'alice',
+        authorType: 'User',
+      },
+    ],
+    reviews: [{ userLogin: 'alice', userType: 'User', state: 'APPROVED' }],
+  });
+  assert.equal(authCommitAuthor.separationOfDutiesViolations.length, 1);
+  assert.match(authCommitAuthor.separationOfDutiesViolations[0], /alice/);
+
+  const botCommitter = extractProvenance({
+    authorLogin: 'bob',
+    authorType: 'User',
+    commits: [
+      {
+        message: 'feat: committed by bot',
+        authorLogin: 'bob',
+        authorType: 'User',
+        committerLogin: 'acme-software-engineer[bot]',
+        committerType: 'Bot',
+      },
+    ],
+    reviews: [{ userLogin: 'other-software-engineer[bot]', userType: 'Bot', state: 'APPROVED' }],
+  });
+  assert.equal(botCommitter.isAgentPr, true);
+  assert.equal(botCommitter.separationOfDutiesViolations.length, 1);
+});
+
+test('YAML policy parser rejects duplicate keys and invalid mapping/list indentation while keeping zero-indented lists', () => {
+  // 1. Duplicate protected_paths (block + block, and block + inline empty) must record errors and NOT wipe prior entries.
+  const dupPathsBlock = parsePolicyYaml([
+    'protected_paths:',
+    '  - .github/**',
+    'protected_paths:',
+    '  - docs/**',
+  ].join('\n'));
+  assert.ok(dupPathsBlock.errors?.some((e) => e.includes("duplicate rule 'protected_paths'")));
+  assert.deepEqual(dupPathsBlock.protected_paths, ['.github/**']);
+
+  const dupPathsReset = parsePolicyYaml([
+    'protected_paths:',
+    '  - .github/**',
+    'protected_paths: []',
+  ].join('\n'));
+  assert.ok(dupPathsReset.errors?.some((e) => e.includes("duplicate rule 'protected_paths'")));
+  assert.deepEqual(dupPathsReset.protected_paths, ['.github/**']);
+
+  // 2. Duplicate scalar keys (exact and hyphen/underscore alias) record errors and do not silently overwrite.
+  const dupScalar = parsePolicyYaml([
+    'require_human_approval: true',
+    'require_human_approval: false',
+  ].join('\n'));
+  assert.ok(dupScalar.errors?.some((e) => e.includes("duplicate rule 'require_human_approval'")));
+  assert.equal(dupScalar.require_human_approval, true);
+
+  const dupAlias = parsePolicyYaml([
+    'max-files: 5',
+    'max_files: 500',
+  ].join('\n'));
+  assert.ok(dupAlias.errors?.some((e) => e.includes("duplicate rule 'max_files'")));
+  assert.equal(dupAlias.max_files, 5);
+
+  // 3. Invalid indentation structures fail closed on agent PRs.
+  const invalidIndentCases = [
+    'require_human_approval: true\n  max_files: 5\n',
+    '  require_human_approval: true\n',
+    'protected_paths:\n  max_files: 5\n',
+    'protected_paths:\n  - .github/**\n    - migrations/**\n',
+    'protected_paths:\n- .github/**\n  - migrations/**\n',
+    'protected_paths:\n\t- .github/**\n',
+    'protected_paths:\n  - .github/**\n---\nprotected_paths: []\n',
+    'protected_paths:\n  - path: .github/**\n',
+    'max_files:5\n',
+  ];
+  for (const raw of invalidIndentCases) {
+    const parsed = parsePolicyYaml(raw);
+    assert.ok(parsed.errors && parsed.errors.length > 0, `expected parse error for invalid structure:\n${raw}`);
+    const evalRes = evaluatePolicy({
+      policy: parsed,
+      provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+      files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
+    });
+    assert.equal(evalRes.passed, false, `bot PR must fail closed for invalid structure:\n${raw}`);
+  }
+
+  // 4. Valid zero-indented list and valid indented list with trailing document end marker still pass cleanly.
+  const validZero = parsePolicyYaml([
+    '---',
+    'protected_paths:',
+    '- .github/**',
+    '- migrations/**',
+    'max_files: 10',
+    '...',
+  ].join('\n'));
+  assert.equal(validZero.errors, undefined);
+  assert.deepEqual(validZero.protected_paths, ['.github/**', 'migrations/**']);
+  assert.equal(validZero.max_files, 10);
 });
