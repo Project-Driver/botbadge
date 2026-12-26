@@ -138,10 +138,13 @@ function parseQuotedPathScalar(s: string): { value?: string; error?: string } {
     for (let i = 1; i < s.length; i++) {
       const ch = s[i];
       if (escaped) {
-        if (ch === '"' || ch === '\\') out += ch;
+        if (ch === '"' || ch === '\\' || ch === '/') out += ch;
         else if (ch === 'n') out += '\n';
+        else if (ch === 'r') out += '\r';
         else if (ch === 't') out += '\t';
-        else out += `\\${ch}`;
+        else {
+          return { error: `unsupported escape sequence '\\${ch}' in protected_paths.` };
+        }
         escaped = false;
         continue;
       }
@@ -206,10 +209,13 @@ function parsePathScalar(raw: string, inFlow: boolean): { value?: string; error?
   if (s.startsWith('"') || s.startsWith("'")) {
     return parseQuotedPathScalar(s);
   }
-  if (s === '-' || s.startsWith('- ')) {
+  if (/^-(?:\s|$)/.test(s)) {
     return { error: 'nested YAML structure is not allowed in protected_paths.' };
   }
-  if (/^[|>][+-]?\d*$/.test(s)) {
+  if (/^\?(?:\s|$)/.test(s)) {
+    return { error: 'explicit YAML mapping-key syntax is not allowed in protected_paths.' };
+  }
+  if (s.startsWith('|') || s.startsWith('>')) {
     return { error: 'multiline block scalar is not supported in protected_paths.' };
   }
   if (s.startsWith('&') || s.startsWith('!')) {
@@ -695,11 +701,19 @@ export function evaluatePolicy(input: PolicyEvaluationInput): PolicyEvaluationRe
       violations.push(
         `${fileCount} files changed. Your limit for a bot is ${policy.max_files}.`,
       );
+    } else if (input.filesComplete === false && policy.max_files !== undefined) {
+      violations.push(
+        `This change is too large for GitHub to list every file, so your ${policy.max_files}-file limit for a bot cannot be checked completely.`,
+      );
     }
 
     if (policy.max_lines !== undefined && lineCount > policy.max_lines) {
       violations.push(
         `${lineCount} lines changed. Your limit for a bot is ${policy.max_lines}.`,
+      );
+    } else if (input.filesComplete === false && policy.max_lines !== undefined) {
+      violations.push(
+        `This change is too large for GitHub to list every file, so your ${policy.max_lines}-line limit for a bot cannot be checked completely.`,
       );
     }
   } else if (commitsComplete) {

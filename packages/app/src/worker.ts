@@ -1,6 +1,6 @@
 // Cloudflare Worker entry point for the BotBadge GitHub Marketplace Companion App.
 import { getInstallationToken, verifyWebhookSignature, type AppPermissions } from './crypto.js';
-import { CHECK_RUN_NAME, createGitHubApi } from './github.js';
+import { CHECK_RUN_NAME, createGitHubApi, isValidRevisionSha } from './github.js';
 import { DEFAULT_POLICY, evaluatePolicy, formatCheckRunOutput, parsePolicyYaml } from './policy.js';
 import { extractProvenance } from './provenance.js';
 
@@ -127,7 +127,7 @@ interface PullRequestPayload {
     commits?: number;
     user?: { login?: string; type?: string };
     head?: { sha?: string };
-    base?: { ref?: string };
+    base?: { ref?: string; sha?: string };
     labels?: Array<{ name?: string }>;
   };
 }
@@ -155,6 +155,7 @@ async function processPullRequestEvent(
   const pullNumber = pr?.number;
   const headSha = pr?.head?.sha;
   const baseRef = pr?.base?.ref;
+  const payloadBaseSha = pr?.base?.sha;
   const authorLogin = pr?.user?.login;
 
   const validIds =
@@ -189,12 +190,17 @@ async function processPullRequestEvent(
 
   const gh = createGitHubApi(token, { apiBase, fetchImpl, appId: env.GITHUB_APP_ID });
 
-  // Verify PR head and base consistency before and after fetching PR inputs so a concurrent push
-  // (even with the same commit count) cannot pair another revision's inputs with a Check Run on headSha.
+  // Verify PR head and base consistency before and after fetching PR inputs, and bind both
+  // policy and changed files directly to exact commit SHAs (`baseSha` and `baseSha...headSha`)
+  // so an intervening push cannot pair another revision's inputs with a Check Run on headSha.
   const prBefore = await gh.getPullRequest(owner, repoName, pullNumber);
+  const baseSha = prBefore.baseSha;
   const beforeMatches =
+    isValidRevisionSha(headSha) &&
+    isValidRevisionSha(baseSha) &&
     prBefore.headSha === headSha &&
     prBefore.baseRef === baseRef &&
+    (payloadBaseSha === undefined || baseSha === payloadBaseSha) &&
     (pr?.commits === undefined ||
       prBefore.commits === undefined ||
       prBefore.commits === pr.commits);
@@ -202,7 +208,7 @@ async function processPullRequestEvent(
   let policy = DEFAULT_POLICY;
   let evaluation;
 
-  if (!beforeMatches) {
+  if (!beforeMatches || !isValidRevisionSha(baseSha)) {
     const provenance = extractProvenance({
       authorLogin,
       authorType: pr?.user?.type,
@@ -217,11 +223,12 @@ async function processPullRequestEvent(
   } else {
     const expectedCommitCount = prBefore.commits ?? pr?.commits;
 
-    // The rules come from the branch this will merge into. Read from the pull request itself, a bot could loosen the rules
-    // in the same change they are meant to check.
-    const [policyYaml, changed, commitList, reviewList] = await Promise.all([
-      gh.fetchPolicyFile(owner, repoName, baseRef),
-      gh.listPullRequestFiles(owner, repoName, pullNumber),
+    // The rules come from the immutable base commit SHA this PR merges into, and the file diff comes
+    // from comparing that exact baseSha to headSha. Reading from the PR head or by mutable branch ref
+    // could let a bot loosen rules or slip an intervening revision into the evaluation.
+    const [policyYaml, compared, commitList, reviewList] = await Promise.all([
+      gh.fetchPolicyFile(owner, repoName, baseSha),
+      gh.compareCommits(owner, repoName, baseSha, headSha),
       gh.listPullRequestCommits(owner, repoName, pullNumber, expectedCommitCount, headSha),
       gh.listPullRequestReviews(owner, repoName, pullNumber),
     ]);
@@ -230,15 +237,19 @@ async function processPullRequestEvent(
     const afterMatches =
       prAfter.headSha === headSha &&
       prAfter.baseRef === baseRef &&
-      (prBefore.baseSha === undefined ||
-        prAfter.baseSha === undefined ||
-        prAfter.baseSha === prBefore.baseSha) &&
+      prAfter.baseSha === baseSha &&
       (prBefore.commits === undefined ||
         prAfter.commits === undefined ||
         prAfter.commits === prBefore.commits);
 
-    const commitsTruncated = !commitList.countComplete;
-    const revisionConsistent = afterMatches && (commitList.headMatches || commitsTruncated);
+    const commitsTruncated = !commitList.countComplete || compared.commitsTruncated;
+    const compareConsistent =
+      compared.revisionMatches ||
+      (commitsTruncated && compared.baseSha === baseSha);
+    const revisionConsistent =
+      afterMatches &&
+      compareConsistent &&
+      (commitList.headMatches || !commitList.countComplete);
 
     policy = parsePolicyYaml(policyYaml);
     if (!revisionConsistent) {
@@ -254,21 +265,22 @@ async function processPullRequestEvent(
         revisionConsistent: false,
       });
     } else {
+      const commitsComplete = commitList.complete && !compared.commitsTruncated;
       const provenance = extractProvenance({
         authorLogin,
         authorType: pr?.user?.type,
         prBody: pr?.body,
         commits: commitList.commits,
-        commitsComplete: commitList.complete,
+        commitsComplete,
         reviews: reviewList.reviews,
       });
 
       evaluation = evaluatePolicy({
         policy,
         provenance,
-        files: changed.files,
-        filesComplete: changed.complete,
-        commitsComplete: commitList.complete,
+        files: compared.files,
+        filesComplete: compared.complete,
+        commitsComplete,
         reviewsComplete: reviewList.complete,
         revisionConsistent: true,
       });

@@ -447,7 +447,7 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
       );
     }
     if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/contents/.github/botbadge.yml') {
-      assert.equal(url.searchParams.get('ref'), 'main', 'the rules come from the branch it merges into');
+      assert.equal(url.searchParams.get('ref'), 'base-main-sha', 'the rules come from the immutable base commit SHA');
       return new Response(
         JSON.stringify({
           type: 'file',
@@ -467,9 +467,15 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
         { status: 200 },
       );
     }
-    if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/pulls/101/files') {
+    if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/compare/base-main-sha...abc123def456') {
       return new Response(
-        JSON.stringify([{ filename: 'migrations/0042_users.sql', additions: 15, deletions: 0 }]),
+        JSON.stringify({
+          status: 'ahead',
+          total_commits: 1,
+          base_commit: { sha: 'base-main-sha' },
+          commits: [{ sha: 'abc123def456' }],
+          files: [{ filename: 'migrations/0042_users.sql', additions: 15, deletions: 0 }],
+        }),
         { status: 200 },
       );
     }
@@ -898,6 +904,7 @@ test('end-to-end pull_request_review dismissed flips check run from success back
       return new Response(JSON.stringify({ token: 'ghs_tok', expires_at: '2026-12-26T12:00:00Z' }), { status: 201 });
     }
     if (method === 'GET' && url.pathname.endsWith('/contents/.github/botbadge.yml')) {
+      assert.equal(url.searchParams.get('ref'), 'base-5');
       return new Response(
         JSON.stringify({
           type: 'file',
@@ -917,8 +924,17 @@ test('end-to-end pull_request_review dismissed flips check run from success back
         { status: 200 },
       );
     }
-    if (method === 'GET' && url.pathname.endsWith('/pulls/5/files')) {
-      return new Response(JSON.stringify([{ filename: 'migrations/001.sql', additions: 4, deletions: 0 }]), { status: 200 });
+    if (method === 'GET' && url.pathname.endsWith('/compare/base-5...sha5')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ahead',
+          total_commits: 1,
+          base_commit: { sha: 'base-5' },
+          commits: [{ sha: 'sha5' }],
+          files: [{ filename: 'migrations/001.sql', additions: 4, deletions: 0 }],
+        }),
+        { status: 200 },
+      );
     }
     if (method === 'GET' && url.pathname.endsWith('/pulls/5/commits')) {
       return new Response(JSON.stringify([{ sha: 'sha5', commit: { message: 'feat: db\n\nEngine: codex' } }]), { status: 200 });
@@ -1174,8 +1190,17 @@ test('listPullRequestCommits detects 250-commit cap and count mismatch, and poli
         { status: 200 },
       );
     }
-    if (method === 'GET' && url.pathname.endsWith('/pulls/9/files')) {
-      return new Response(JSON.stringify([{ filename: 'src/a.ts', additions: 2, deletions: 0 }]), { status: 200 });
+    if (method === 'GET' && url.pathname.endsWith('/compare/base-9...c1')) {
+      return new Response(
+        JSON.stringify({
+          status: 'ahead',
+          total_commits: 260,
+          base_commit: { sha: 'base-9' },
+          commits: [{ sha: 'c1' }],
+          files: [{ filename: 'src/a.ts', additions: 2, deletions: 0 }],
+        }),
+        { status: 200 },
+      );
     }
     if (method === 'GET' && url.pathname.endsWith('/pulls/9/commits')) {
       return new Response(
@@ -1489,9 +1514,18 @@ test('concurrent PR push with the same commit count fails closed and never issue
           { status: 200 },
         );
       }
-      if (method === 'GET' && url.pathname.endsWith('/pulls/12/files')) {
+      if (method === 'GET' && url.pathname.endsWith('/compare/base-1...sha-v1')) {
         // Concurrent revision only touches README.md (would pass if accepted for sha-v1!).
-        return new Response(JSON.stringify([{ filename: 'README.md', additions: 1, deletions: 0 }]), { status: 200 });
+        return new Response(
+          JSON.stringify({
+            status: 'ahead',
+            total_commits: 1,
+            base_commit: { sha: 'base-1' },
+            commits: [{ sha: 'sha-v1' }],
+            files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
+          }),
+          { status: 200 },
+        );
       }
       if (method === 'GET' && url.pathname.endsWith('/pulls/12/commits')) {
         const commitSha = mode === 'mid-fetch' ? 'sha-v1' : 'sha-v2';
@@ -1700,4 +1734,402 @@ test('YAML policy parser rejects flow collections inside block entries and neste
   const emptyInline = parsePolicyYaml('protected_paths: []\n');
   assert.equal(emptyInline.errors, undefined);
   assert.deepEqual(emptyInline.protected_paths, []);
+});
+
+test('revision-bound policy and compare file inputs enforce exact baseSha/headSha and fail closed on mismatch or 300-file truncation', async () => {
+  // 1. Unit tests for compareCommits exact URL, revision checks, and 300-file truncation cap.
+  const seenCompareUrls: string[] = [];
+  const runCompare = (
+    baseSha: string,
+    headSha: string,
+    responseBody: Record<string, unknown>,
+  ) =>
+    createGitHubApi('tok', {
+      apiBase: 'https://api.github.test',
+      fetchImpl: (async (input) => {
+        seenCompareUrls.push(String(input));
+        return new Response(JSON.stringify(responseBody), { status: 200 });
+      }) as typeof fetch,
+    }).compareCommits('acme', 'app', baseSha, headSha);
+
+  // 299 files with matching base_commit.sha and tip commit SHA -> complete and bound.
+  const ok299 = await runCompare('base-sha-1', 'head-sha-1', {
+    status: 'ahead',
+    total_commits: 1,
+    base_commit: { sha: 'base-sha-1' },
+    commits: [{ sha: 'head-sha-1' }],
+    files: Array.from({ length: 299 }, (_, i) => ({
+      filename: `src/f${i}.ts`,
+      additions: 1,
+      deletions: 0,
+    })),
+  });
+  assert.equal(
+    seenCompareUrls[seenCompareUrls.length - 1],
+    'https://api.github.test/repos/acme/app/compare/base-sha-1...head-sha-1',
+  );
+  assert.equal(ok299.files.length, 299);
+  assert.equal(ok299.complete, true);
+  assert.equal(ok299.revisionMatches, true);
+
+  // 300 files hits GitHub compare cap -> complete: false.
+  const cap300 = await runCompare('base-sha-1', 'head-sha-1', {
+    status: 'ahead',
+    total_commits: 1,
+    base_commit: { sha: 'base-sha-1' },
+    commits: [{ sha: 'head-sha-1' }],
+    files: Array.from({ length: 300 }, (_, i) => ({
+      filename: `src/f${i}.ts`,
+      additions: 1,
+      deletions: 0,
+    })),
+  });
+  assert.equal(cap300.files.length, 300);
+  assert.equal(cap300.complete, false);
+  assert.equal(cap300.revisionMatches, true);
+
+  // Missing `files` array -> complete: false.
+  const missingFiles = await runCompare('base-sha-1', 'head-sha-1', {
+    status: 'ahead',
+    total_commits: 1,
+    base_commit: { sha: 'base-sha-1' },
+    commits: [{ sha: 'head-sha-1' }],
+  });
+  assert.equal(missingFiles.complete, false);
+
+  // Mismatched base_commit.sha -> revisionMatches: false.
+  const badBase = await runCompare('base-sha-1', 'head-sha-1', {
+    status: 'ahead',
+    total_commits: 1,
+    base_commit: { sha: 'base-sha-other' },
+    commits: [{ sha: 'head-sha-1' }],
+    files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
+  });
+  assert.equal(badBase.revisionMatches, false);
+
+  // Mismatched tip commit SHA -> revisionMatches: false.
+  const badHead = await runCompare('base-sha-1', 'head-sha-1', {
+    status: 'ahead',
+    total_commits: 1,
+    base_commit: { sha: 'base-sha-1' },
+    commits: [{ sha: 'head-sha-other' }],
+    files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
+  });
+  assert.equal(badHead.revisionMatches, false);
+
+  // Empty/missing SHA never even hits GitHub and fails closed.
+  const beforeCount = seenCompareUrls.length;
+  const emptyBase = await runCompare('', 'head-sha-1', {});
+  const emptyHead = await runCompare('base-sha-1', '', {});
+  const traversalSha = await runCompare('base..other', 'head-sha-1', {});
+  assert.equal(seenCompareUrls.length, beforeCount);
+  assert.equal(emptyBase.revisionMatches, false);
+  assert.equal(emptyBase.complete, false);
+  assert.equal(emptyHead.revisionMatches, false);
+  assert.equal(traversalSha.revisionMatches, false);
+
+  // Truncated file list fails closed for max_files and max_lines even when reported counts are below the limit.
+  const maxFilesEval = evaluatePolicy({
+    policy: parsePolicyYaml('max_files: 500\n'),
+    provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+    files: cap300.files,
+    filesComplete: cap300.complete,
+  });
+  assert.equal(maxFilesEval.passed, false);
+  assert.ok(maxFilesEval.violations.some((v) => v.includes('500-file limit')));
+
+  const maxLinesEval = evaluatePolicy({
+    policy: parsePolicyYaml('max_lines: 1000\n'),
+    provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+    files: cap300.files,
+    filesComplete: cap300.complete,
+  });
+  assert.equal(maxLinesEval.passed, false);
+  assert.ok(maxLinesEval.violations.some((v) => v.includes('1000-line limit')));
+
+  // 2. End-to-end webhook checks for exact SHA binding and fail-closed modes.
+  const { pkcs8Pem } = makeEphemeralRsaKeys();
+  const secret = 'sha-bind-secret';
+  const env: WorkerEnv = {
+    GITHUB_APP_ID: '551122',
+    GITHUB_PRIVATE_KEY_PEM: pkcs8Pem,
+    GITHUB_WEBHOOK_SECRET: secret,
+    GITHUB_API_BASE: 'https://api.github.test',
+  };
+
+  type Mode =
+    | 'exact-bound-pass'
+    | 'missing-base-sha'
+    | 'payload-base-sha-mismatch'
+    | 'compare-base-mismatch'
+    | 'compare-head-mismatch'
+    | 'compare-truncated-300';
+
+  const modes: Mode[] = [
+    'exact-bound-pass',
+    'missing-base-sha',
+    'payload-base-sha-mismatch',
+    'compare-base-mismatch',
+    'compare-head-mismatch',
+    'compare-truncated-300',
+  ];
+
+  for (const mode of modes) {
+    let policyRefSeen: string | null = null;
+    let comparePathSeen: string | null = null;
+    let legacyPrFilesCalled = false;
+    let postedCheckRun: Record<string, unknown> | null = null;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'POST' && url.pathname === '/app/installations/12/access_tokens') {
+        return new Response(JSON.stringify({ token: 'ghs_tok', expires_at: '2026-12-26T12:00:00Z' }), { status: 201 });
+      }
+      if (method === 'GET' && url.pathname === '/repos/acme/app/pulls/22') {
+        return new Response(
+          JSON.stringify({
+            head: { sha: 'head-sha-22' },
+            base:
+              mode === 'missing-base-sha'
+                ? { ref: 'main' }
+                : { ref: 'main', sha: 'base-sha-22' },
+            commits: 1,
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === 'GET' && url.pathname === '/repos/acme/app/contents/.github/botbadge.yml') {
+        policyRefSeen = url.searchParams.get('ref');
+        return new Response(
+          JSON.stringify({
+            type: 'file',
+            encoding: 'base64',
+            url: `https://api.github.test/repos/acme/app/contents/.github/botbadge.yml?ref=${policyRefSeen}`,
+            content: Buffer.from('protected_paths:\n  - .github/**\n', 'utf8').toString('base64'),
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === 'GET' && url.pathname === '/repos/acme/app/pulls/22/files') {
+        legacyPrFilesCalled = true;
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (method === 'GET' && url.pathname.startsWith('/repos/acme/app/compare/')) {
+        comparePathSeen = url.pathname;
+        const files =
+          mode === 'compare-truncated-300'
+            ? Array.from({ length: 300 }, (_, i) => ({
+                filename: `src/file-${i}.ts`,
+                additions: 1,
+                deletions: 0,
+              }))
+            : [{ filename: 'README.md', additions: 1, deletions: 0 }];
+        return new Response(
+          JSON.stringify({
+            status: 'ahead',
+            total_commits: 1,
+            base_commit: {
+              sha: mode === 'compare-base-mismatch' ? 'base-sha-other' : 'base-sha-22',
+            },
+            commits: [
+              { sha: mode === 'compare-head-mismatch' ? 'head-sha-other' : 'head-sha-22' },
+            ],
+            files,
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === 'GET' && url.pathname === '/repos/acme/app/pulls/22/commits') {
+        return new Response(
+          JSON.stringify([
+            {
+              sha: 'head-sha-22',
+              author: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+              commit: { message: 'docs: update\n\nBot-Role: software-engineer\nEngine: codex' },
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (method === 'GET' && url.pathname === '/repos/acme/app/pulls/22/reviews') {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (method === 'GET' && url.pathname === '/repos/acme/app/commits/head-sha-22/check-runs') {
+        return new Response(JSON.stringify({ check_runs: [] }), { status: 200 });
+      }
+      if (method === 'POST' && url.pathname === '/repos/acme/app/check-runs') {
+        postedCheckRun = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(JSON.stringify({ id: 922 }), { status: 201 });
+      }
+      if (method === 'POST' && url.pathname === '/repos/acme/app/issues/22/labels') {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      throw new Error(`Unexpected ${method} ${url.toString()} in mode=${mode}`);
+    };
+
+    const payload = JSON.stringify({
+      action: 'synchronize',
+      installation: { id: 12 },
+      repository: { id: 34, name: 'app', owner: { login: 'acme' } },
+      pull_request: {
+        number: 22,
+        body: 'Requested-by: @omar\nRequester-kind: human',
+        commits: 1,
+        user: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+        head: { sha: 'head-sha-22' },
+        base: {
+          ref: 'main',
+          sha: mode === 'payload-base-sha-mismatch' ? 'base-sha-stale' : 'base-sha-22',
+        },
+        labels: [],
+      },
+    });
+
+    const res = await handleRequest(
+      new Request('https://botbadge.example.com/webhook/github', {
+        method: 'POST',
+        headers: { 'X-GitHub-Event': 'pull_request', 'X-Hub-Signature-256': signWebhook(payload, secret) },
+        body: payload,
+      }),
+      env,
+      { fetchImpl: mockFetch },
+    );
+
+    assert.equal(res.status, 200, `mode=${mode}`);
+    assert.equal(legacyPrFilesCalled, false, `mode=${mode} must never call mutable /pulls/N/files`);
+    const json = (await res.json()) as { conclusion: string; violations: string[] };
+    assert.ok(postedCheckRun, `mode=${mode}`);
+
+    if (mode === 'exact-bound-pass') {
+      assert.equal(policyRefSeen, 'base-sha-22', 'policy must be fetched by immutable baseSha, not main');
+      assert.equal(comparePathSeen, '/repos/acme/app/compare/base-sha-22...head-sha-22');
+      assert.equal(json.conclusion, 'success');
+    } else if (mode === 'compare-truncated-300') {
+      assert.equal(policyRefSeen, 'base-sha-22');
+      assert.equal(comparePathSeen, '/repos/acme/app/compare/base-sha-22...head-sha-22');
+      assert.equal(json.conclusion, 'failure');
+      assert.ok(json.violations.some((v) => v.includes('too large for GitHub to list every file')));
+    } else {
+      assert.equal(json.conclusion, 'failure', `mode=${mode} must fail closed`);
+      assert.ok(json.violations.some((v) => v.includes('changed while BotBadge was reading it')), `mode=${mode}`);
+    }
+  }
+});
+
+test('YAML policy parser rejects unsupported double-quoted escapes and explicit mapping-key syntax in flow lists', () => {
+  // 1. Unsupported double-quoted backslash escapes must record policy.errors and never become literal path patterns.
+  const unsupportedEscapeCases = [
+    'protected_paths:\n  - ".github\\x2f**"\n',
+    'protected_paths:\n  - ".github\\u002f**"\n',
+    'protected_paths:\n  - ".github\\U0000002f**"\n',
+    'protected_paths:\n  - "src\\q/**"\n',
+    'protected_paths:\n  - "src\\0/**"\n',
+    'protected_paths:\n  - "src\\a/**"\n',
+    'protected_paths:\n  - "src\\ /**"\n',
+    'protected_paths: [".github\\x2f**"]\n',
+    'protected_paths: [".github/**", "migrations\\u002f**"]\n',
+    'protected_paths: "src\\z/**"\n',
+  ];
+
+  for (const raw of unsupportedEscapeCases) {
+    const parsed = parsePolicyYaml(raw);
+    assert.ok(parsed.errors && parsed.errors.length > 0, `expected escape error for:\n${raw}`);
+    assert.ok(
+      parsed.errors.some((e) => e.includes('unsupported escape sequence')),
+      `expected unsupported escape message for:\n${raw}`,
+    );
+    assert.ok(
+      !parsed.protected_paths.some((p) => p.includes('\\')),
+      `invalid escaped entry must not become a literal path pattern for:\n${raw}`,
+    );
+    const evalRes = evaluatePolicy({
+      policy: parsed,
+      provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+      files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
+    });
+    assert.equal(evalRes.passed, false, `bot PR must fail closed for:\n${raw}`);
+  }
+
+  // 2. Valid standard YAML double-quoted escapes and single-quoted literal backslashes remain supported.
+  const validEscapes = parsePolicyYaml([
+    'protected_paths:',
+    '- ".github\\/**"',
+    '- "dir\\\\file\\"name"',
+    '- "line\\nbreak\\tindent\\rcr"',
+    "- 'literal\\x2f\\q'",
+  ].join('\n'));
+  assert.equal(validEscapes.errors, undefined);
+  assert.deepEqual(validEscapes.protected_paths, [
+    '.github/**',
+    'dir\\file"name',
+    'line\nbreak\tindent\rcr',
+    'literal\\x2f\\q',
+  ]);
+
+  // 3. Explicit YAML mapping-key syntax in flow lists (and block lists) must record policy.errors and never become literal path patterns.
+  const explicitMappingCases = [
+    'protected_paths: [? .github/**]\n',
+    'protected_paths: [?]\n',
+    'protected_paths: [?, .github/**]\n',
+    'protected_paths: [.github/**, ?]\n',
+    'protected_paths: [? ".github/**"]\n',
+    'protected_paths: [? .github/**: true]\n',
+    'protected_paths: [key: value]\n',
+    'protected_paths: [key:]\n',
+    'protected_paths: [key:, .github/**]\n',
+    'protected_paths: [.github/**, key:]\n',
+    'protected_paths: [: value]\n',
+    'protected_paths: [:]\n',
+    'protected_paths: ["key": value]\n',
+    'protected_paths: ["key": "value"]\n',
+    "protected_paths: ['key': 'value']\n",
+    'protected_paths: ["key":]\n',
+    'protected_paths: [- .github/**]\n',
+    'protected_paths: [-]\n',
+    'protected_paths:\n  - ? .github/**\n',
+    'protected_paths:\n  - ?\n',
+    'protected_paths:\n  - key:\n',
+    'protected_paths: ? .github/**\n',
+  ];
+
+  for (const raw of explicitMappingCases) {
+    const parsed = parsePolicyYaml(raw);
+    assert.ok(parsed.errors && parsed.errors.length > 0, `expected mapping-key error for:\n${raw}`);
+    assert.deepEqual(
+      parsed.protected_paths,
+      [],
+      `invalid mapping-key entry must not be accepted as a literal path pattern for:\n${raw}`,
+    );
+    const evalRes = evaluatePolicy({
+      policy: parsed,
+      provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+      files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
+    });
+    assert.equal(evalRes.passed, false, `bot PR must fail closed for:\n${raw}`);
+  }
+
+  // 4. Valid plain globs (including `?` wildcard), valid quoted scalars, and zero-indented lists still work.
+  const validPatterns = parsePolicyYaml([
+    'protected_paths: [.github/**, src/auth?.ts, ?.ts, "app/[id]/page.tsx", \'src/{a,b}.ts\', "? literal", "k: v"]',
+  ].join('\n'));
+  assert.equal(validPatterns.errors, undefined);
+  assert.deepEqual(validPatterns.protected_paths, [
+    '.github/**',
+    'src/auth?.ts',
+    '?.ts',
+    'app/[id]/page.tsx',
+    'src/{a,b}.ts',
+    '? literal',
+    'k: v',
+  ]);
+
+  const validZeroIndent = parsePolicyYaml([
+    'protected_paths:',
+    '- .github/**',
+    '- src/auth?.ts',
+    '- "migrations\\/**"',
+  ].join('\n'));
+  assert.equal(validZeroIndent.errors, undefined);
+  assert.deepEqual(validZeroIndent.protected_paths, ['.github/**', 'src/auth?.ts', 'migrations/**']);
 });
