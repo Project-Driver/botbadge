@@ -39,9 +39,33 @@ export interface PullRequestSnapshot {
   commits?: number;
 }
 
+export interface CompareCommitsResult {
+  files: PullRequestFile[];
+  /** False when GitHub's 300-file compare cap is reached or `files` is missing/malformed. */
+  complete: boolean;
+  /** True only when `baseSha` and `headSha` are valid and match the compare response. */
+  revisionMatches: boolean;
+  /** True when the compare response's commit list was truncated (250-commit cap or count shortfall). */
+  commitsTruncated: boolean;
+  baseSha?: string;
+  headSha?: string;
+  totalCommits?: number;
+}
+
+export function isValidRevisionSha(sha: string | undefined): sha is string {
+  return (
+    typeof sha === 'string' &&
+    sha.length > 0 &&
+    sha === sha.trim() &&
+    !/[\s/?#]/.test(sha) &&
+    !sha.includes('..')
+  );
+}
+
 export interface GitHubApiClient {
   fetchPolicyFile(owner: string, repo: string, ref: string): Promise<string | null>;
   getPullRequest(owner: string, repo: string, pullNumber: number): Promise<PullRequestSnapshot>;
+  compareCommits(owner: string, repo: string, baseSha: string, headSha: string): Promise<CompareCommitsResult>;
   listPullRequestFiles(owner: string, repo: string, pullNumber: number): Promise<{ files: PullRequestFile[]; complete: boolean }>;
   listPullRequestCommits(
     owner: string,
@@ -112,7 +136,10 @@ export function createGitHubApi(
 
   return {
     async fetchPolicyFile(owner, repo, ref) {
-      const data = await requestJson<{ content?: string; encoding?: string; type?: string }>(
+      if (!ref || !ref.trim()) {
+        throw new Error('Policy ref is required');
+      }
+      const data = await requestJson<{ content?: string; encoding?: string; type?: string; url?: string }>(
         'GET',
         `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/.github/botbadge.yml?ref=${encodeURIComponent(ref)}`,
         undefined,
@@ -120,6 +147,17 @@ export function createGitHubApi(
       );
       if (!data || data.type !== 'file' || typeof data.content !== 'string') {
         return null;
+      }
+      if (typeof data.url === 'string') {
+        let returnedRef: string | null = null;
+        try {
+          returnedRef = new URL(data.url).searchParams.get('ref');
+        } catch {
+          throw new Error('GitHub API policy response returned malformed url');
+        }
+        if (returnedRef !== null && returnedRef !== ref) {
+          throw new Error('GitHub API policy response ref mismatch');
+        }
       }
       if (data.encoding === 'base64') {
         return textDecoder.decode(base64ToBytes(data.content));
@@ -141,6 +179,110 @@ export function createGitHubApi(
         baseRef: typeof data?.base?.ref === 'string' ? data.base.ref : '',
         baseSha: typeof data?.base?.sha === 'string' ? data.base.sha : undefined,
         commits: typeof data?.commits === 'number' ? data.commits : undefined,
+      };
+    },
+
+    // GitHub's compare endpoint binds changed files directly to exact baseSha...headSha revisions
+    // and caps `files` at 300 entries:
+    // https://docs.github.com/en/rest/commits/commits#compare-two-commits
+    // `complete` is false at the 300-file cap (or missing/malformed `files`), and `revisionMatches`
+    // is false if `baseSha`/`headSha` are missing or mismatched so policy evaluation fails closed.
+    async compareCommits(owner, repo, baseSha, headSha) {
+      const MAX_COMPARE_FILES = 300;
+      const MAX_COMPARE_COMMITS = 250;
+      if (!isValidRevisionSha(baseSha) || !isValidRevisionSha(headSha)) {
+        return {
+          files: [],
+          complete: false,
+          revisionMatches: false,
+          commitsTruncated: false,
+        };
+      }
+
+      const data = await requestJson<{
+        status?: string;
+        total_commits?: number;
+        base_commit?: { sha?: string } | null;
+        commits?: Array<{ sha?: string }>;
+        files?: Array<{
+          filename?: string;
+          previous_filename?: string | null;
+          additions?: number;
+          deletions?: number;
+        }>;
+      }>(
+        'GET',
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/compare/${encodeURIComponent(baseSha)}...${encodeURIComponent(headSha)}`,
+      );
+
+      const responseBaseSha =
+        typeof data?.base_commit?.sha === 'string' && data.base_commit.sha.length > 0
+          ? data.base_commit.sha
+          : undefined;
+      const baseMatches = responseBaseSha === baseSha;
+
+      const commitsArr = Array.isArray(data?.commits) ? data.commits : null;
+      const totalCommits =
+        typeof data?.total_commits === 'number' &&
+        Number.isSafeInteger(data.total_commits) &&
+        data.total_commits >= 0
+          ? data.total_commits
+          : undefined;
+      const responseHeadSha =
+        commitsArr && commitsArr.length > 0 ? commitsArr[commitsArr.length - 1]?.sha : undefined;
+
+      const commitsTruncated =
+        commitsArr !== null &&
+        ((totalCommits !== undefined && commitsArr.length < totalCommits) ||
+          commitsArr.length >= MAX_COMPARE_COMMITS);
+
+      let headMatches = false;
+      if (commitsArr !== null) {
+        if (commitsArr.length === 0) {
+          headMatches =
+            data?.status === 'identical' &&
+            baseSha === headSha &&
+            (totalCommits === undefined || totalCommits === 0);
+        } else if (!commitsTruncated) {
+          headMatches =
+            typeof responseHeadSha === 'string' &&
+            responseHeadSha.length > 0 &&
+            responseHeadSha === headSha;
+        }
+      }
+
+      const rawFiles = Array.isArray(data?.files) ? data.files : null;
+      let validFiles = rawFiles !== null;
+      const out: PullRequestFile[] = [];
+      if (rawFiles) {
+        for (const item of rawFiles) {
+          if (typeof item?.filename !== 'string' || !item.filename) {
+            validFiles = false;
+            continue;
+          }
+          out.push({
+            filename: item.filename,
+            previousFilename:
+              typeof item.previous_filename === 'string' && item.previous_filename
+                ? item.previous_filename
+                : undefined,
+            additions: typeof item.additions === 'number' ? item.additions : 0,
+            deletions: typeof item.deletions === 'number' ? item.deletions : 0,
+          });
+        }
+      }
+
+      const complete = validFiles && out.length < MAX_COMPARE_FILES;
+      const revisionMatches = baseMatches && headMatches;
+
+      return {
+        files: out,
+        complete,
+        revisionMatches,
+        commitsTruncated,
+        baseSha: responseBaseSha,
+        headSha: typeof responseHeadSha === 'string' ? responseHeadSha : undefined,
+        totalCommits,
       };
     },
 

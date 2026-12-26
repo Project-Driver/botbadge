@@ -48,6 +48,8 @@ export {
   CHECK_RUN_NAME,
   createGitHubApi,
   isManagedBotBadgeLabel,
+  isValidRevisionSha,
+  type CompareCommitsResult,
   type GitHubApiClient,
   type GitHubApiOptions,
   type PullRequestSnapshot,
