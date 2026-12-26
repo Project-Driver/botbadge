@@ -35,7 +35,12 @@ export interface UpsertCheckRunParams {
 export interface GitHubApiClient {
   fetchPolicyFile(owner: string, repo: string, ref: string): Promise<string | null>;
   listPullRequestFiles(owner: string, repo: string, pullNumber: number): Promise<{ files: PullRequestFile[]; complete: boolean }>;
-  listPullRequestCommits(owner: string, repo: string, pullNumber: number): Promise<CommitSummary[]>;
+  listPullRequestCommits(
+    owner: string,
+    repo: string,
+    pullNumber: number,
+    expectedCount?: number,
+  ): Promise<{ commits: CommitSummary[]; complete: boolean }>;
   listPullRequestReviews(owner: string, repo: string, pullNumber: number): Promise<{ reviews: ReviewSummary[]; complete: boolean }>;
   upsertCheckRun(owner: string, repo: string, params: UpsertCheckRunParams): Promise<{ id: number }>;
   addAutoLabels(
@@ -132,20 +137,30 @@ export function createGitHubApi(
       return { files: out, complete: false };
     },
 
-    async listPullRequestCommits(owner, repo, pullNumber) {
+    // GitHub lists at most 250 commits for a pull request:
+    // https://docs.github.com/en/rest/pulls/pulls#list-commits-on-a-pull-request
+    // `complete` is false when the 250-commit cap is hit, pagination does not exhaust cleanly,
+    // or the fetched count does not match `pull_request.commits`, so policy evaluation fails closed.
+    async listPullRequestCommits(owner, repo, pullNumber, expectedCount) {
+      const MAX_PR_COMMITS = 250;
       const out: CommitSummary[] = [];
+      let exhausted = false;
       for (let page = 1; page <= 3; page++) {
         const items = await requestJson<
           Array<{
             sha?: string;
             commit?: { message?: string; author?: { name?: string } };
             author?: { login?: string; type?: string } | null;
+            committer?: { login?: string; type?: string } | null;
           }>
         >(
           'GET',
           `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${pullNumber}/commits?per_page=100&page=${page}`,
         );
-        if (!items || items.length === 0) break;
+        if (!items || items.length === 0) {
+          exhausted = true;
+          break;
+        }
         for (const item of items) {
           out.push({
             sha: item.sha,
@@ -153,11 +168,23 @@ export function createGitHubApi(
             authorLogin: item.author?.login ?? null,
             authorType: item.author?.type ?? null,
             authorName: item.commit?.author?.name ?? null,
+            committerLogin: item.committer?.login ?? null,
+            committerType: item.committer?.type ?? null,
           });
         }
-        if (items.length < 100) break;
+        if (items.length < 100) {
+          exhausted = true;
+          break;
+        }
       }
-      return out;
+      const expectedValid =
+        expectedCount === undefined ||
+        (typeof expectedCount === 'number' &&
+          Number.isSafeInteger(expectedCount) &&
+          expectedCount >= 0 &&
+          out.length === expectedCount);
+      const complete = exhausted && out.length < MAX_PR_COMMITS && expectedValid;
+      return { commits: out, complete };
     },
 
     // GitHub returns reviews oldest-first (including COMMENTED reviews), so truncating can miss later
