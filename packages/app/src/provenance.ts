@@ -157,10 +157,17 @@ export function extractProvenance(input: ProvenanceInput): ProvenanceReport {
   const detectedRole = detectRoleFromLogin(authorLogin);
 
   let trailers = parseTrailers(input.prBody);
+  const trailerRoles: string[] = [];
+  const trailerAgents: string[] = [];
+  if (trailers['Bot-Role']) trailerRoles.push(trailers['Bot-Role']);
+  if (trailers['Agent']) trailerAgents.push(trailers['Agent']);
   const commitAuthorBots: string[] = [];
 
   for (const commit of input.commits ?? []) {
-    trailers = mergeTrailers(trailers, parseTrailers(commit.message));
+    const commitTrailers = parseTrailers(commit.message);
+    if (commitTrailers['Bot-Role']) trailerRoles.push(commitTrailers['Bot-Role']);
+    if (commitTrailers['Agent']) trailerAgents.push(commitTrailers['Agent']);
+    trailers = mergeTrailers(trailers, commitTrailers);
     const cLogin = (commit.authorLogin ?? '').trim();
     const cName = (commit.authorName ?? '').trim();
     if (cLogin && isBotLogin(cLogin, commit.authorType)) {
@@ -225,8 +232,10 @@ export function extractProvenance(input: ProvenanceInput): ProvenanceReport {
     if (r) authorActorSet.add(r);
   };
   addActor(authorLogin);
+  addActor(detectedRole);
   addActor(role);
-  addActor(trailers['Agent']);
+  for (const r of trailerRoles) addActor(r);
+  for (const a of trailerAgents) addActor(a);
   for (const b of commitAuthorBots) addActor(b);
 
   const separationOfDutiesViolations: string[] = [];
@@ -248,16 +257,10 @@ export function extractProvenance(input: ProvenanceInput): ProvenanceReport {
   for (const approver of approvers) {
     const approverNorm = normalizeActor(approver);
     const approverRole = detectRoleFromLogin(approver);
-    const sameLogin = normalizeActor(authorLogin) === approverNorm;
-    const sameCommitBot = commitAuthorBots.some((b) => normalizeActor(b) === approverNorm);
-    const sameRole = Boolean(
-      approverRole && role && approverRole === role.trim().toLowerCase(),
-    );
-    const sameAgent =
-      Boolean(trailers['Agent']) &&
-      normalizeActor(trailers['Agent']!) === approverNorm;
-
-    if (sameLogin || sameCommitBot || sameRole || sameAgent) {
+    if (
+      authorActorSet.has(approverNorm) ||
+      Boolean(approverRole && authorActorSet.has(approverRole))
+    ) {
       separationOfDutiesViolations.push(
         `A bot approved its own work: ${plain(approver)}`,
       );

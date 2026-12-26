@@ -20,6 +20,8 @@ const textDecoder = new TextDecoder();
 export interface GitHubApiOptions {
   apiBase?: string;
   fetchImpl?: typeof fetch;
+  /** GitHub App ID used to filter Check Runs so this app never tries to PATCH another app's check. */
+  appId?: string | number;
 }
 
 export interface UpsertCheckRunParams {
@@ -34,7 +36,7 @@ export interface GitHubApiClient {
   fetchPolicyFile(owner: string, repo: string, ref: string): Promise<string | null>;
   listPullRequestFiles(owner: string, repo: string, pullNumber: number): Promise<{ files: PullRequestFile[]; complete: boolean }>;
   listPullRequestCommits(owner: string, repo: string, pullNumber: number): Promise<CommitSummary[]>;
-  listPullRequestReviews(owner: string, repo: string, pullNumber: number): Promise<ReviewSummary[]>;
+  listPullRequestReviews(owner: string, repo: string, pullNumber: number): Promise<{ reviews: ReviewSummary[]; complete: boolean }>;
   upsertCheckRun(owner: string, repo: string, params: UpsertCheckRunParams): Promise<{ id: number }>;
   addAutoLabels(
     owner: string,
@@ -58,6 +60,8 @@ export function createGitHubApi(
 ): GitHubApiClient {
   const apiBase = (options.apiBase ?? 'https://api.github.com').replace(/\/+$/, '');
   const fetchImpl = options.fetchImpl ?? fetch;
+  const rawAppId = options.appId !== undefined ? String(options.appId).trim() : '';
+  const appId = /^\d+$/.test(rawAppId) ? Number(rawAppId) : undefined;
 
   async function requestJson<T>(
     method: 'GET' | 'POST' | 'PATCH',
@@ -156,9 +160,12 @@ export function createGitHubApi(
       return out;
     },
 
+    // GitHub returns reviews oldest-first (including COMMENTED reviews), so truncating can miss later
+    // CHANGES_REQUESTED, DISMISSED, or bot self-approval reviews. Read up to 30 pages (3,000 reviews)
+    // and mark `complete: false` if the cap is reached so policy evaluation fails closed.
     async listPullRequestReviews(owner, repo, pullNumber) {
       const out: ReviewSummary[] = [];
-      for (let page = 1; page <= 3; page++) {
+      for (let page = 1; page <= 30; page++) {
         const items = await requestJson<
           Array<{
             user?: { login?: string; type?: string } | null;
@@ -169,7 +176,7 @@ export function createGitHubApi(
           'GET',
           `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${pullNumber}/reviews?per_page=100&page=${page}`,
         );
-        if (!items || items.length === 0) break;
+        if (!items || items.length === 0) return { reviews: out, complete: true };
         for (const item of items) {
           if (!item.user?.login || !item.state) continue;
           out.push({
@@ -179,18 +186,19 @@ export function createGitHubApi(
             submittedAt: item.submitted_at,
           });
         }
-        if (items.length < 100) break;
+        if (items.length < 100) return { reviews: out, complete: true };
       }
-      return out;
+      return { reviews: out, complete: false };
     },
 
     async upsertCheckRun(owner, repo, params) {
       const name = params.name ?? CHECK_RUN_NAME;
+      const appQuery = appId !== undefined ? `&app_id=${appId}` : '';
       const existing = await requestJson<{
-        check_runs?: Array<{ id: number; name: string }>;
+        check_runs?: Array<{ id: number; name: string; app?: { id?: number } | null }>;
       }>(
         'GET',
-        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(params.headSha)}/check-runs?check_name=${encodeURIComponent(name)}`,
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(params.headSha)}/check-runs?check_name=${encodeURIComponent(name)}${appQuery}`,
       );
 
       const payload: Record<string, unknown> = {
@@ -209,7 +217,9 @@ export function createGitHubApi(
         payload.details_url = params.detailsUrl;
       }
 
-      const match = existing?.check_runs?.find((r) => r.name === name);
+      const match = existing?.check_runs?.find(
+        (r) => r.name === name && (appId === undefined || r.app?.id === appId),
+      );
       if (match) {
         const updated = await requestJson<{ id: number }>(
           'PATCH',

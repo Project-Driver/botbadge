@@ -291,12 +291,26 @@ export function verifyCommit(rev = 'HEAD', cwd = process.cwd(), strict = false):
     if (canon) trailers[canon] = m[2].trim();
   }
   const issues: string[] = [];
-  const reviewer = (trailers['Reviewed-by'] ?? '').trim().toLowerCase();
-  if (reviewer) {
-    const actors = [author, trailers['Bot-Role'] ?? '', trailers['Agent'] ?? '']
-      .map(v => v.trim().toLowerCase())
-      .filter(Boolean);
-    if (actors.includes(reviewer)) {
+  const normActor = (v: string) => v.trim().replace(/\[bot\]$/i, '').replace(/^@/, '').toLowerCase();
+  const roleFrom = (v: string) => {
+    const slug = normActor(v);
+    for (const r of ['software-engineer', 'code-reviewer', 'release-engineer']) {
+      if (slug === r || slug.endsWith(`-${r}`)) return r;
+    }
+    return '';
+  };
+  const reviewerRaw = (trailers['Reviewed-by'] ?? '').trim();
+  if (reviewerRaw) {
+    const reviewerNorm = normActor(reviewerRaw);
+    const reviewerRole = roleFrom(reviewerRaw);
+    const actorSet = new Set<string>();
+    for (const v of [author, trailers['Bot-Role'] ?? '', trailers['Agent'] ?? '']) {
+      const n = normActor(v);
+      if (n) actorSet.add(n);
+      const r = roleFrom(v);
+      if (r) actorSet.add(r);
+    }
+    if (actorSet.has(reviewerNorm) || (reviewerRole && actorSet.has(reviewerRole))) {
       issues.push(`Separation-of-duties violation: commit author/role matches Reviewed-by (${trailers['Reviewed-by']})`);
     }
   }

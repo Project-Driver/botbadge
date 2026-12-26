@@ -156,7 +156,18 @@ async function processPullRequestEvent(
   const baseRef = pr?.base?.ref;
   const authorLogin = pr?.user?.login;
 
-  if (!installationId || !repoId || !owner || !repoName || !pullNumber || !headSha || !baseRef || !authorLogin) {
+  const validIds =
+    typeof installationId === 'number' &&
+    Number.isSafeInteger(installationId) &&
+    installationId > 0 &&
+    typeof repoId === 'number' &&
+    Number.isSafeInteger(repoId) &&
+    repoId > 0 &&
+    typeof pullNumber === 'number' &&
+    Number.isSafeInteger(pullNumber) &&
+    pullNumber > 0;
+
+  if (!validIds || !owner || !repoName || !headSha || !baseRef || !authorLogin) {
     return jsonResponse({ ok: false, error: 'Webhook payload missing required pull request fields' }, 400);
   }
 
@@ -175,11 +186,11 @@ async function processPullRequestEvent(
     apiBase,
   );
 
-  const gh = createGitHubApi(token, { apiBase, fetchImpl });
+  const gh = createGitHubApi(token, { apiBase, fetchImpl, appId: env.GITHUB_APP_ID });
 
   // The rules come from the branch this will merge into. Read from the pull request itself, a bot could loosen the rules
   // in the same change they are meant to check.
-  const [policyYaml, changed, commits, reviews] = await Promise.all([
+  const [policyYaml, changed, commits, reviewList] = await Promise.all([
     gh.fetchPolicyFile(owner, repoName, baseRef),
     gh.listPullRequestFiles(owner, repoName, pullNumber),
     gh.listPullRequestCommits(owner, repoName, pullNumber),
@@ -192,10 +203,16 @@ async function processPullRequestEvent(
     authorType: pr?.user?.type,
     prBody: pr?.body,
     commits,
-    reviews,
+    reviews: reviewList.reviews,
   });
 
-  const evaluation = evaluatePolicy({ policy, provenance, files: changed.files, filesComplete: changed.complete });
+  const evaluation = evaluatePolicy({
+    policy,
+    provenance,
+    files: changed.files,
+    filesComplete: changed.complete,
+    reviewsComplete: reviewList.complete,
+  });
   const output = formatCheckRunOutput(evaluation, policy);
 
   const checkRun = await gh.upsertCheckRun(owner, repoName, {
@@ -210,10 +227,15 @@ async function processPullRequestEvent(
     .map((l) => l.name ?? '')
     .filter(Boolean);
 
-  const labelsAdded =
-    evaluation.labels.length > 0
-      ? await gh.addAutoLabels(owner, repoName, pullNumber, evaluation.labels, existingLabels)
-      : [];
+  let labelsAdded: string[] = [];
+  if (evaluation.labels.length > 0) {
+    try {
+      labelsAdded = await gh.addAutoLabels(owner, repoName, pullNumber, evaluation.labels, existingLabels);
+    } catch (err) {
+      const status = err instanceof Error ? /HTTP (\d{3})/.exec(err.message)?.[1] : undefined;
+      console.error(`botbadge: labels not updated, ${status ? `GitHub answered ${status}` : 'no answer from GitHub'}`);
+    }
+  }
 
   return jsonResponse({
     ok: true,
