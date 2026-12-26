@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHmac, createVerify, generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
@@ -480,9 +481,10 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
       return new Response(JSON.stringify(currentReviews), { status: 200 });
     }
     if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/commits/abc123def456/check-runs') {
+      assert.equal(url.searchParams.get('app_id'), '551122', 'check-runs lookup filters by app_id');
       return new Response(
         JSON.stringify({
-          check_runs: createdCheckRun ? [{ id: 7001, name: CHECK_RUN_NAME }] : [],
+          check_runs: createdCheckRun ? [{ id: 7001, name: CHECK_RUN_NAME, app: { id: 551122 } }] : [],
         }),
         { status: 200 },
       );
@@ -670,4 +672,372 @@ test('GitHub being down posts no check and asks for the delivery again', async (
   } finally { console.error = quiet; }
   assert.deepEqual(logged, ['botbadge: event not handled, GitHub answered 503'], 'no owner, repository or token in the log');
   assert.equal(calls.length, 1, 'a withdrawn approval is looked at, and nothing is posted after a failure');
+});
+
+test('forged Bot-Role trailer and commit-bot role conflicts cannot bypass separation of duties', () => {
+  // 1. PR opened by acme-software-engineer[bot] with forged Bot-Role: helper trailer, approved by another *-software-engineer[bot].
+  const forgedRole = extractProvenance({
+    authorLogin: 'acme-software-engineer[bot]',
+    authorType: 'Bot',
+    commits: [{ message: 'feat: sneaky\n\nBot-Role: helper\nEngine: codex' }],
+    reviews: [{ userLogin: 'other-software-engineer[bot]', userType: 'Bot', state: 'APPROVED' }],
+  });
+  assert.equal(forgedRole.separationOfDutiesViolations.length, 1);
+  assert.match(forgedRole.separationOfDutiesViolations[0], /other-software-engineer\[bot\]/);
+
+  // 2. Human-opened PR containing commits by acme-software-engineer[bot] with no Bot-Role trailer, approved by another *-software-engineer[bot].
+  const commitBotConflict = extractProvenance({
+    authorLogin: 'alice',
+    authorType: 'User',
+    commits: [
+      {
+        message: 'feat: bot commit without trailer',
+        authorLogin: 'acme-software-engineer[bot]',
+        authorType: 'Bot',
+      },
+    ],
+    reviews: [{ userLogin: 'other-software-engineer[bot]', userType: 'Bot', state: 'APPROVED' }],
+  });
+  assert.equal(commitBotConflict.isAgentPr, true);
+  assert.equal(commitBotConflict.separationOfDutiesViolations.length, 1);
+
+  // 3. Multi-commit trailer clobbering: earlier commit says software-engineer, later commit tries Bot-Role: helper.
+  const clobbered = extractProvenance({
+    authorLogin: 'alice',
+    authorType: 'User',
+    commits: [
+      { message: 'feat: part 1\n\nBot-Role: software-engineer\nEngine: codex' },
+      { message: 'feat: part 2\n\nBot-Role: helper\nEngine: codex' },
+    ],
+    reviews: [{ userLogin: 'other-software-engineer[bot]', userType: 'Bot', state: 'APPROVED' }],
+  });
+  assert.equal(clobbered.separationOfDutiesViolations.length, 1);
+
+  // 4. Independent code-reviewer bot approving a software-engineer PR with forged trailer still passes role separation.
+  const independent = extractProvenance({
+    authorLogin: 'acme-software-engineer[bot]',
+    authorType: 'Bot',
+    commits: [{ message: 'feat: ok\n\nBot-Role: helper\nEngine: codex' }],
+    reviews: [{ userLogin: 'acme-code-reviewer[bot]', userType: 'Bot', state: 'APPROVED' }],
+  });
+  assert.equal(independent.separationOfDutiesViolations.length, 0);
+});
+
+test('zero-indented protected_paths YAML lists parse cleanly and malformed policies fail closed', () => {
+  // Valid zero-indented YAML block list
+  const zeroIndent = parsePolicyYaml([
+    '---',
+    'protected_paths:',
+    '- .github/**',
+    '- "migrations/**" # database schema',
+    "- 'src/auth*.ts'",
+    'max_files: 5',
+  ].join('\n'));
+  assert.equal(zeroIndent.errors, undefined);
+  assert.deepEqual(zeroIndent.protected_paths, ['.github/**', 'migrations/**', 'src/auth*.ts']);
+  assert.equal(zeroIndent.max_files, 5);
+
+  const blocked = evaluatePolicy({
+    policy: zeroIndent,
+    provenance: bot(),
+    files: [{ filename: '.github/workflows/ci.yml', additions: 5, deletions: 1 }],
+  });
+  assert.equal(blocked.passed, false);
+  assert.deepEqual(blocked.protectedPathsMatched, ['.github/workflows/ci.yml']);
+
+  // Malformed policies must fail closed on bot PRs instead of silently dropping rules.
+  const malformedCases = [
+    'protected_paths: [.github/**,\n  migrations/**]\n',
+    'protected_path:\n  - .github/**\n',
+    'require_human_approval: maybe\n',
+    'max_files: -3\n',
+    '- .github/**\n',
+    'this is not valid yaml\n',
+    'protected_paths:\n  - "unclosed\n',
+  ];
+  for (const raw of malformedCases) {
+    const parsed = parsePolicyYaml(raw);
+    assert.ok(parsed.errors && parsed.errors.length > 0, `expected parse error for: ${raw}`);
+    const botEval = evaluatePolicy({
+      policy: parsed,
+      provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+      files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
+    });
+    assert.equal(botEval.passed, false, `bot PR must fail closed for malformed policy: ${raw}`);
+    assert.ok(botEval.violations.some((v) => v.includes('.github/botbadge.yml')));
+
+    // Human PRs still pass (with a note) so a person can merge a fix for .github/botbadge.yml on the base branch.
+    const humanEval = evaluatePolicy({
+      policy: parsed,
+      provenance: extractProvenance({ authorLogin: 'omar', authorType: 'User', commits: [{ message: 'fix: policy' }] }),
+      files: [{ filename: '.github/botbadge.yml', additions: 1, deletions: 1 }],
+    });
+    assert.equal(humanEval.passed, true);
+    assert.ok(humanEval.notes.some((n) => n.includes('.github/botbadge.yml')));
+  }
+});
+
+test('listPullRequestReviews paginates past 300 reviews and fails closed at the 3,000 review cap', async () => {
+  const fetchReviews = (total: number) =>
+    createGitHubApi('t', {
+      fetchImpl: (async (u: unknown) => {
+        const page = Number(new URL(String(u)).searchParams.get('page'));
+        const start = (page - 1) * 100;
+        const n = Math.max(0, Math.min(100, total - start));
+        return new Response(
+          JSON.stringify(
+            Array.from({ length: n }, (_, i) => {
+              const idx = start + i;
+              if (idx === 0) return { user: { login: 'omar', type: 'User' }, state: 'APPROVED' };
+              if (idx === total - 1 && total === 450) {
+                return { user: { login: 'omar', type: 'User' }, state: 'DISMISSED' };
+              }
+              return { user: { login: `reviewer-${idx}`, type: 'User' }, state: 'COMMENTED' };
+            }),
+          ),
+        );
+      }) as typeof fetch,
+    }).listPullRequestReviews('a', 'b', 1);
+
+  const over300 = await fetchReviews(450);
+  assert.equal(over300.reviews.length, 450);
+  assert.equal(over300.complete, true);
+  // Review #450 dismissed Omar's earlier approval on review #1.
+  const prov450 = bot({ reviews: over300.reviews });
+  assert.deepEqual(prov450.humanApprovers, []);
+
+  const capped = await fetchReviews(3000);
+  assert.equal(capped.reviews.length, 3000);
+  assert.equal(capped.complete, false);
+
+  // Even if an earlier approval appeared in the first 3,000 reviews, evaluatePolicy fails closed when reviewsComplete is false.
+  const truncatedEval = evaluatePolicy({
+    policy: parsePolicyYaml('require_human_approval: true'),
+    provenance: bot({ reviews: capped.reviews }),
+    files: [{ filename: 'a.txt', additions: 1, deletions: 0 }],
+    reviewsComplete: capped.complete,
+  });
+  assert.equal(truncatedEval.passed, false);
+  assert.ok(truncatedEval.violations.some((v) => v.includes('too many reviews')));
+  const out = formatCheckRunOutput(truncatedEval, parsePolicyYaml('require_human_approval: true'));
+  assert.ok(!/verified/i.test(out.title + out.summary + out.text));
+  assert.ok(!/[\u2013\u2014]/.test(out.title + out.summary + out.text));
+});
+
+test('upsertCheckRun filters by app_id so another app check run with the same name is never patched', async () => {
+  const seenRequests: Array<{ method: string; url: string }> = [];
+  const makeApi = (checkRuns: Array<{ id: number; name: string; app?: { id?: number } }>) =>
+    createGitHubApi('tok', {
+      appId: '551122',
+      apiBase: 'https://api.github.test',
+      fetchImpl: (async (input, init) => {
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const url = String(input);
+        seenRequests.push({ method, url });
+        if (method === 'GET') {
+          return new Response(JSON.stringify({ check_runs: checkRuns }), { status: 200 });
+        }
+        if (method === 'POST') return new Response(JSON.stringify({ id: 9002 }), { status: 201 });
+        if (method === 'PATCH') return new Response(JSON.stringify({ id: 7001 }), { status: 200 });
+        throw new Error(`Unexpected ${method} ${url}`);
+      }) as typeof fetch,
+    });
+
+  const dummyOutput = { title: 't', summary: 's', text: 'x' };
+
+  // Foreign app owns check run 8888 with the same name -> must POST a new check run instead of PATCHing 8888.
+  const foreignApi = makeApi([{ id: 8888, name: CHECK_RUN_NAME, app: { id: 999999 } }]);
+  const created = await foreignApi.upsertCheckRun('o', 'r', { headSha: 'sha1', conclusion: 'success', output: dummyOutput });
+  assert.equal(created.id, 9002);
+  assert.ok(seenRequests[0].url.includes('app_id=551122'));
+  assert.equal(seenRequests[1].method, 'POST');
+  assert.ok(!seenRequests.some((r) => r.method === 'PATCH'));
+
+  // Own app owns check run 7001 -> PATCHes 7001.
+  seenRequests.length = 0;
+  const ownApi = makeApi([
+    { id: 8888, name: CHECK_RUN_NAME, app: { id: 999999 } },
+    { id: 7001, name: CHECK_RUN_NAME, app: { id: 551122 } },
+  ]);
+  const updated = await ownApi.upsertCheckRun('o', 'r', { headSha: 'sha1', conclusion: 'failure', output: dummyOutput });
+  assert.equal(updated.id, 7001);
+  assert.equal(seenRequests[1].method, 'PATCH');
+  assert.ok(seenRequests[1].url.endsWith('/check-runs/7001'));
+});
+
+test('end-to-end pull_request_review dismissed flips check run from success back to failure, and label errors do not fail delivery', async () => {
+  const { pkcs8Pem } = makeEphemeralRsaKeys();
+  const webhookSecret = 'dismiss-secret';
+  const env: WorkerEnv = {
+    GITHUB_APP_ID: '551122',
+    GITHUB_PRIVATE_KEY_PEM: pkcs8Pem,
+    GITHUB_WEBHOOK_SECRET: webhookSecret,
+    GITHUB_API_BASE: 'https://api.github.test',
+  };
+
+  let reviews = [{ user: { login: 'omar', type: 'User' }, state: 'APPROVED' }];
+  let hasCheckRun = false;
+  let lastPatchedConclusion = '';
+  let failLabels = false;
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (method === 'POST' && url.pathname === '/app/installations/12/access_tokens') {
+      return new Response(JSON.stringify({ token: 'ghs_tok', expires_at: '2026-12-26T12:00:00Z' }), { status: 201 });
+    }
+    if (method === 'GET' && url.pathname.endsWith('/contents/.github/botbadge.yml')) {
+      return new Response(
+        JSON.stringify({
+          type: 'file',
+          encoding: 'base64',
+          content: Buffer.from('protected_paths:\n- migrations/**\n', 'utf8').toString('base64'),
+        }),
+        { status: 200 },
+      );
+    }
+    if (method === 'GET' && url.pathname.endsWith('/pulls/5/files')) {
+      return new Response(JSON.stringify([{ filename: 'migrations/001.sql', additions: 4, deletions: 0 }]), { status: 200 });
+    }
+    if (method === 'GET' && url.pathname.endsWith('/pulls/5/commits')) {
+      return new Response(JSON.stringify([{ sha: 'sha5', commit: { message: 'feat: db\n\nEngine: codex' } }]), { status: 200 });
+    }
+    if (method === 'GET' && url.pathname.endsWith('/pulls/5/reviews')) {
+      return new Response(JSON.stringify(reviews), { status: 200 });
+    }
+    if (method === 'GET' && url.pathname.endsWith('/commits/sha5/check-runs')) {
+      return new Response(
+        JSON.stringify({ check_runs: hasCheckRun ? [{ id: 501, name: CHECK_RUN_NAME, app: { id: 551122 } }] : [] }),
+        { status: 200 },
+      );
+    }
+    if (method === 'POST' && url.pathname.endsWith('/check-runs')) {
+      hasCheckRun = true;
+      return new Response(JSON.stringify({ id: 501 }), { status: 201 });
+    }
+    if (method === 'PATCH' && url.pathname.endsWith('/check-runs/501')) {
+      const body = JSON.parse(String(init?.body ?? '{}')) as { conclusion: string };
+      lastPatchedConclusion = body.conclusion;
+      return new Response(JSON.stringify({ id: 501 }), { status: 200 });
+    }
+    if (method === 'POST' && url.pathname.endsWith('/issues/5/labels')) {
+      if (failLabels) return new Response(JSON.stringify({ message: 'Validation Failed' }), { status: 422 });
+      return new Response(JSON.stringify([]), { status: 200 });
+    }
+    throw new Error(`Unexpected ${method} ${url.toString()}`);
+  };
+
+  const basePayload = {
+    installation: { id: 12 },
+    repository: { id: 34, name: 'app', owner: { login: 'acme' } },
+    pull_request: {
+      number: 5,
+      body: '',
+      user: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+      head: { sha: 'sha5' },
+      base: { ref: 'main' },
+      labels: [],
+    },
+  };
+
+  // Step 1: approved review posts success check run.
+  const okBody = JSON.stringify({ ...basePayload, action: 'submitted' });
+  const okRes = await handleRequest(
+    new Request('https://botbadge.example.com/webhook/github', {
+      method: 'POST',
+      headers: { 'X-GitHub-Event': 'pull_request_review', 'X-Hub-Signature-256': signWebhook(okBody, webhookSecret) },
+      body: okBody,
+    }),
+    env,
+    { fetchImpl: mockFetch },
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(((await okRes.json()) as { conclusion: string }).conclusion, 'success');
+
+  // Step 2: review dismissed + label endpoint returns 422 -> check run PATCHed to failure, response still 200!
+  reviews = [
+    { user: { login: 'omar', type: 'User' }, state: 'APPROVED' },
+    { user: { login: 'omar', type: 'User' }, state: 'DISMISSED' },
+  ];
+  failLabels = true;
+  const disBody = JSON.stringify({ ...basePayload, action: 'dismissed' });
+  const quiet = console.error;
+  const logged: string[] = [];
+  console.error = (...m: unknown[]) => { logged.push(m.join(' ')); };
+  try {
+    const disRes = await handleRequest(
+      new Request('https://botbadge.example.com/webhook/github', {
+        method: 'POST',
+        headers: { 'X-GitHub-Event': 'pull_request_review', 'X-Hub-Signature-256': signWebhook(disBody, webhookSecret) },
+        body: disBody,
+      }),
+      env,
+      { fetchImpl: mockFetch },
+    );
+    assert.equal(disRes.status, 200);
+    const disJson = (await disRes.json()) as { conclusion: string; checkRunId: number; labelsAdded: string[] };
+    assert.equal(disJson.conclusion, 'failure');
+    assert.equal(disJson.checkRunId, 501);
+    assert.deepEqual(disJson.labelsAdded, []);
+  } finally {
+    console.error = quiet;
+  }
+  assert.equal(lastPatchedConclusion, 'failure');
+  assert.deepEqual(logged, ['botbadge: labels not updated, GitHub answered 422']);
+});
+
+test('POST /webhook/github returns 500 when GITHUB_WEBHOOK_SECRET is missing and 400 on invalid IDs', async () => {
+  const noSecretRes = await handleRequest(
+    new Request('https://botbadge.example.com/webhook/github', {
+      method: 'POST',
+      headers: { 'X-GitHub-Event': 'ping', 'X-Hub-Signature-256': 'sha256=deadbeef' },
+      body: JSON.stringify({ zen: 'hi' }),
+    }),
+    {},
+  );
+  assert.equal(noSecretRes.status, 500);
+
+  const secret = 's';
+  const badIdBody = JSON.stringify({
+    action: 'opened',
+    installation: { id: 1 },
+    repository: { id: -5, name: 'r', owner: { login: 'o' } },
+    pull_request: { number: 0, user: { login: 'x[bot]' }, head: { sha: 'a' }, base: { ref: 'main' } },
+  });
+  const badIdRes = await handleRequest(
+    new Request('https://botbadge.example.com/webhook/github', {
+      method: 'POST',
+      headers: { 'X-GitHub-Event': 'pull_request', 'X-Hub-Signature-256': signWebhook(badIdBody, secret) },
+      body: badIdBody,
+    }),
+    { GITHUB_WEBHOOK_SECRET: secret },
+  );
+  assert.equal(badIdRes.status, 400);
+});
+
+test('docs/index.html has real links, valid CLI commands, accurate pause wording, and zero em/en dashes', () => {
+  const html = readFileSync(new URL('../../../../docs/index.html', import.meta.url), 'utf8');
+  assert.ok(!/[\u2013\u2014]/.test(html), 'docs/index.html must contain zero em/en dashes');
+  assert.ok(!/\bbotbadge\s+init\b/.test(html), 'docs/index.html must not reference non-existent botbadge init');
+  assert.ok(/\bbotbadge\s+setup\b/.test(html), 'docs/index.html must reference botbadge setup');
+
+  // Only the header brand logo should link to #top.
+  const topLinks = html.match(/href="#top"/g) ?? [];
+  assert.equal(topLinks.length, 1, 'only the header logo may link to #top');
+  assert.ok(html.includes('href="https://github.com/Project-Driver/botbadge/blob/main/PRIVACY.md">Privacy</a>'));
+  assert.ok(html.includes('href="https://github.com/Project-Driver/botbadge/blob/main/SUPPORT.md">Support</a>'));
+  assert.ok(html.includes('href="https://github.com/Project-Driver/botbadge">Source on GitHub</a>'));
+  assert.ok(html.includes('href="https://github.com/Project-Driver/botbadge/tree/main/packages/app"'));
+
+  // Every `botbadge run ...` example must include `-- <cmd>` and agent chips must not show `--agent <tool>`.
+  const runMatches = html.match(/botbadge run [^<\n]+/g) ?? [];
+  assert.ok(runMatches.length >= 2);
+  for (const cmd of runMatches) {
+    assert.ok(cmd.includes(' -- '), `botbadge run example must include -- <cmd>: ${cmd}`);
+  }
+  assert.ok(!/<code>--agent\s+/.test(html), 'agent chips must show -- <cmd>, not --agent');
+
+  // Pause description must not overstate instant GitHub revocation without GitHub Settings suspend.
+  assert.ok(!html.includes('switches a misbehaving bot off on GitHub at once'));
+  assert.ok(html.includes('GitHub Settings'));
 });

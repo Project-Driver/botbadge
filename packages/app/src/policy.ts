@@ -11,6 +11,8 @@ export interface BotBadgePolicy {
   max_lines?: number;
   auto_labels: boolean;
   footer: boolean;
+  /** Parse errors from a malformed `.github/botbadge.yml` file (causes fail-closed on agent PRs). */
+  errors?: string[];
 }
 
 export const DEFAULT_POLICY: BotBadgePolicy = {
@@ -38,6 +40,8 @@ export interface PolicyEvaluationInput {
   files: PullRequestFile[];
   /** False when GitHub could not list every changed file. */
   filesComplete?: boolean;
+  /** False when the review list hit the pagination cap and later reviews may be missing. */
+  reviewsComplete?: boolean;
 }
 
 export interface PolicyEvaluationResult {
@@ -99,15 +103,33 @@ function parsePositiveInt(raw: string): number | undefined {
   return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }
 
-function parseFlowArray(raw: string): string[] {
+function hasUnclosedQuote(raw: string): boolean {
+  const s = raw.trim();
+  if (s.startsWith('"') && !(s.length >= 2 && s.endsWith('"'))) return true;
+  if (s.startsWith("'") && !(s.length >= 2 && s.endsWith("'"))) return true;
+  return false;
+}
+
+function parseFlowArray(raw: string): { items: string[]; error?: string } {
   const inner = raw.slice(1, -1).trim();
-  if (!inner) return [];
+  if (!inner) return { items: [] };
   const items: string[] = [];
   let current = '';
   let inSingle = false;
   let inDouble = false;
+  let escaped = false;
   for (let i = 0; i < inner.length; i++) {
     const ch = inner[i];
+    if (inDouble && escaped) {
+      current += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === '\\' && inDouble) {
+      current += ch;
+      escaped = true;
+      continue;
+    }
     if (ch === "'" && !inDouble) {
       inSingle = !inSingle;
       current += ch;
@@ -122,13 +144,18 @@ function parseFlowArray(raw: string): string[] {
       current += ch;
     }
   }
+  if (inSingle || inDouble) {
+    return { items: [], error: 'unclosed quote in protected_paths list.' };
+  }
   const last = unquoteScalar(current);
   if (last) items.push(last);
-  return items;
+  return { items };
 }
 
 /**
  * Lightweight zero-dependency YAML subset parser for `.github/botbadge.yml`.
+ * Supports standard indented and zero-indented block lists under `protected_paths`,
+ * and records `errors` on malformed lines or values so policy evaluation fails closed.
  */
 export function parsePolicyYaml(yaml: string | null | undefined): BotBadgePolicy {
   const policy: BotBadgePolicy = {
@@ -138,17 +165,36 @@ export function parsePolicyYaml(yaml: string | null | undefined): BotBadgePolicy
   if (!yaml || !yaml.trim()) return policy;
 
   const lines = yaml.split(/\r?\n/);
+  const errors: string[] = [];
   let currentArrayKey: 'protected_paths' | null = null;
 
-  for (const rawLine of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const lineNumber = i + 1;
+    const rawLine = lines[i];
     const trimmedNoComment = stripInlineComment(rawLine);
     if (!trimmedNoComment) continue;
+    if (trimmedNoComment === '---' || trimmedNoComment === '...') {
+      currentArrayKey = null;
+      continue;
+    }
 
-    // Block list item (e.g. "  - .github/**")
-    const listMatch = rawLine.match(/^\s+-\s+(.+)$/);
-    if (listMatch && currentArrayKey === 'protected_paths') {
-      const val = unquoteScalar(stripInlineComment(listMatch[1]));
-      if (val) policy.protected_paths.push(val);
+    // Block list item: supports both indented ("  - .github/**") and valid zero-indented ("- .github/**") YAML.
+    const listMatch = rawLine.match(/^\s*-(?:\s+(.*))?$/);
+    if (listMatch) {
+      if (currentArrayKey === 'protected_paths') {
+        const itemClean = stripInlineComment(listMatch[1] ?? '');
+        if (!itemClean) {
+          errors.push(`Line ${lineNumber}: empty entry under protected_paths.`);
+        } else if (hasUnclosedQuote(itemClean)) {
+          errors.push(`Line ${lineNumber}: unclosed quote under protected_paths.`);
+        } else {
+          const val = unquoteScalar(itemClean);
+          if (val) policy.protected_paths.push(val);
+          else errors.push(`Line ${lineNumber}: empty entry under protected_paths.`);
+        }
+      } else {
+        errors.push(`Line ${lineNumber}: list entry is not under protected_paths.`);
+      }
       continue;
     }
 
@@ -156,6 +202,7 @@ export function parsePolicyYaml(yaml: string | null | undefined): BotBadgePolicy
     const kvMatch = trimmedNoComment.match(/^([A-Za-z_][A-Za-z0-9_-]*):\s*(.*)$/);
     if (!kvMatch) {
       currentArrayKey = null;
+      errors.push(`Line ${lineNumber}: could not read this line in .github/botbadge.yml.`);
       continue;
     }
 
@@ -167,42 +214,61 @@ export function parsePolicyYaml(yaml: string | null | undefined): BotBadgePolicy
       case 'require_human_approval': {
         const b = parseBool(rawVal);
         if (b !== undefined) policy.require_human_approval = b;
+        else errors.push(`Line ${lineNumber}: require_human_approval must be true or false.`);
         break;
       }
       case 'require_provenance': {
         const b = parseBool(rawVal);
         if (b !== undefined) policy.require_provenance = b;
+        else errors.push(`Line ${lineNumber}: require_provenance must be true or false.`);
         break;
       }
       case 'require_separation_of_duties': {
         const b = parseBool(rawVal);
         if (b !== undefined) policy.require_separation_of_duties = b;
+        else errors.push(`Line ${lineNumber}: require_separation_of_duties must be true or false.`);
         break;
       }
       case 'auto_labels': {
         const b = parseBool(rawVal);
         if (b !== undefined) policy.auto_labels = b;
+        else errors.push(`Line ${lineNumber}: auto_labels must be true or false.`);
         break;
       }
       case 'footer': {
         const b = parseBool(rawVal);
         if (b !== undefined) policy.footer = b;
+        else errors.push(`Line ${lineNumber}: footer must be true or false.`);
         break;
       }
       case 'max_files': {
-        policy.max_files = parsePositiveInt(rawVal);
+        const n = parsePositiveInt(rawVal);
+        if (n !== undefined) policy.max_files = n;
+        else errors.push(`Line ${lineNumber}: max_files must be a whole number greater than 0.`);
         break;
       }
       case 'max_lines': {
-        policy.max_lines = parsePositiveInt(rawVal);
+        const n = parsePositiveInt(rawVal);
+        if (n !== undefined) policy.max_lines = n;
+        else errors.push(`Line ${lineNumber}: max_lines must be a whole number greater than 0.`);
         break;
       }
       case 'protected_paths': {
         policy.protected_paths = [];
         if (rawVal === '') {
           currentArrayKey = 'protected_paths';
-        } else if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
-          policy.protected_paths = parseFlowArray(rawVal);
+        } else if (rawVal.startsWith('[')) {
+          if (!rawVal.endsWith(']')) {
+            errors.push(`Line ${lineNumber}: protected_paths list is missing a closing ].`);
+          } else {
+            const parsed = parseFlowArray(rawVal);
+            if (parsed.error) errors.push(`Line ${lineNumber}: ${parsed.error}`);
+            else policy.protected_paths = parsed.items;
+          }
+        } else if (rawVal.endsWith(']') || rawVal.startsWith('{') || rawVal.endsWith('}')) {
+          errors.push(`Line ${lineNumber}: protected_paths must be a list of file patterns.`);
+        } else if (hasUnclosedQuote(rawVal)) {
+          errors.push(`Line ${lineNumber}: unclosed quote in protected_paths.`);
         } else {
           const single = unquoteScalar(rawVal);
           if (single) policy.protected_paths.push(single);
@@ -210,8 +276,13 @@ export function parsePolicyYaml(yaml: string | null | undefined): BotBadgePolicy
         break;
       }
       default:
+        errors.push(`Line ${lineNumber}: unknown rule '${key}'.`);
         break;
     }
+  }
+
+  if (errors.length > 0) {
+    policy.errors = errors;
   }
 
   return policy;
@@ -337,6 +408,18 @@ export function evaluatePolicy(input: PolicyEvaluationInput): PolicyEvaluationRe
   }
 
   if (provenance.isAgentPr) {
+    if (policy.errors && policy.errors.length > 0) {
+      violations.push(
+        `Your .github/botbadge.yml could not be read cleanly, so bot changes are stopped until it is fixed: ${policy.errors.slice(0, 5).join(' ')}`,
+      );
+    }
+
+    if (input.reviewsComplete === false) {
+      violations.push(
+        'This pull request has too many reviews to read in full, so approvals and self-approval rules cannot be checked completely.',
+      );
+    }
+
     if (policy.require_provenance) {
       const missing: string[] = [];
       if (!provenance.engine) missing.push('Engine');
@@ -382,6 +465,11 @@ export function evaluatePolicy(input: PolicyEvaluationInput): PolicyEvaluationRe
     }
   } else {
     notes.push('No bot found in this pull request, so there is nothing to check.');
+    if (policy.errors && policy.errors.length > 0) {
+      notes.push(
+        `Your .github/botbadge.yml on the base branch has a formatting error (${policy.errors[0]}). Bot pull requests will fail until it is fixed.`,
+      );
+    }
   }
 
   const passed = violations.length === 0;

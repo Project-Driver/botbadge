@@ -1,6 +1,6 @@
 # GitHub Marketplace listing
 
-Copy each part into the listing form. Omar creates the app, accepts the agreement and submits; nothing here does. Rules: [requirements](https://docs.github.com/en/apps/github-marketplace/creating-apps-for-github-marketplace/requirements-for-listing-an-app) and [writing the description](https://docs.github.com/en/apps/github-marketplace/listing-an-app-on-github-marketplace/writing-a-listing-description-for-your-app).
+Copy each part into the listing form. The app owner creates the app, accepts the agreement and submits; nothing here does. Rules: [requirements](https://docs.github.com/en/apps/github-marketplace/creating-apps-for-github-marketplace/requirements-for-listing-an-app) and [writing the description](https://docs.github.com/en/apps/github-marketplace/listing-an-app-on-github-marketplace/writing-a-listing-description-for-your-app).
 
 | Field | Text |
 | --- | --- |
@@ -49,8 +49,8 @@ Free and open source, under the MIT license.
 
 ## What is left before submitting
 
-1. Omar: make the app in GitHub from the manifest and install it on one test repository.
-2. Put the app's three secrets on its Cloudflare Worker and deploy it.
+1. Make the app in GitHub from the manifest and install it on one test repository.
+2. Put the app's three secrets on its Cloudflare Worker and deploy it, and set the Marketplace listing's own webhook URL and secret to match `/webhook/github` and `GITHUB_WEBHOOK_SECRET`.
 3. Open real pull requests on the test repository: one that passes, one stopped by a protected file, one a bot approves itself.
 4. Take the five screenshots and record the video there, on GitHub's own pages.
-5. Omar: accept the Marketplace Developer Agreement and submit.
+5. Accept the Marketplace Developer Agreement and submit.

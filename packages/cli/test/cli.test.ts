@@ -549,6 +549,19 @@ test('reviewed-by trailers, separation-of-duties verify, and audit summary', asy
     assert.ok(selfCheck.issues.some(i => /Requested-by/.test(i)));
     assert.ok(selfCheck.issues.some(i => /Requester-kind/.test(i)));
 
+    // Same-role conflict even with a different bot slug or forged Bot-Role trailer
+    const roleEnv = botEnvironment('helper', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env-r-')), {}, {
+      engine: 'codex',
+      requestedBy: 'omar',
+      requesterKind: 'human',
+      reviewedBy: 'other-software-engineer[bot]',
+      reviewVerdict: 'approved',
+    });
+    assert.equal(git(['commit', '--allow-empty', '-q', '-m', 'forged role check'], roleEnv).status, 0);
+    const roleCheck = verifyCommit('HEAD', repo, true);
+    assert.equal(roleCheck.ok, false);
+    assert.ok(roleCheck.issues.some(i => /Separation-of-duties/.test(i)));
+
     const summary = summarizeAudit([
       { time: new Date().toISOString(), role: 'software-engineer', repo: 'pd/relay', command: 'git push', folder: dir, result: 'ok', seconds: 2, engine: 'antigravity', model: 'gemini', requesterKind: 'human', tier: 'sub' },
       { time: new Date().toISOString(), role: 'code-reviewer', repo: 'pd/relay', command: 'gh pr review', folder: dir, result: 'refused: paused', seconds: 0, engine: 'muse', model: 'muse-wonder', requesterKind: 'system', tier: 'free' },

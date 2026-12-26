@@ -57,7 +57,7 @@ const REPO_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/;
 
 /** Reads every pull created since the date (no row caps), then reviews on bot pulls. */
 export async function fetchReport(opts: { repo: string; token: string; days?: number; fetch?: typeof fetch; apiBase?: string; now?: Date }): Promise<BotCard[]> {
-  if (!REPO_RE.test(opts.repo) || opts.repo.includes('..')) throw new Error(`"${opts.repo}" is not an owner/repo name.`);
+  if (!REPO_RE.test(opts.repo) || opts.repo.includes('..') || opts.repo.split('/').some((x) => x === '.')) throw new Error(`"${opts.repo}" is not an owner/repo name.`);
   const f = opts.fetch ?? fetch;
   const api = opts.apiBase ?? 'https://api.github.com';
   const since = new Date((opts.now ?? new Date()).getTime() - (opts.days ?? 30) * 86_400_000);
@@ -91,8 +91,8 @@ export async function fetchReport(opts: { repo: string; token: string; days?: nu
 /** Plain-text table for the terminal. */
 export function formatCards(cards: BotCard[], days = 30): string {
   if (!cards.length) return `No bot pull requests in the last ${days} days.`;
-  const rows = cards.map((c) => [c.bot, c.opened, c.merged, c.closedUnmerged, c.reverted, c.changesRequested, c.successRate === null ? '-' : `${Math.round(c.successRate * 100)}%`].map(String));
-  const head = ['Bot', 'Opened', 'Merged', 'Closed', 'Reverted', 'Changes asked', 'Success'];
+  const rows = cards.map((c) => [c.bot, c.opened, c.stillOpen, c.merged, c.closedUnmerged, c.reverted, c.changesRequested, c.successRate === null ? '-' : `${Math.round(c.successRate * 100)}%`].map(String));
+  const head = ['Bot', 'Opened', 'Open', 'Merged', 'Closed', 'Reverted', 'Changes asked', 'Success'];
   const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
   const line = (r: string[]) => r.map((v, i) => (i === 0 ? v.padEnd(w[i]) : v.padStart(w[i]))).join('  ');
   return [`Last ${days} days`, line(head), ...rows.map(line)].join('\n');
