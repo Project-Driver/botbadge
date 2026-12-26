@@ -71,7 +71,7 @@ const USAGE = [
   '                    [--task REF] [--tier local|free|sub|paid] [--reviewed-by WHO]',
   '                    [--review-verdict approved|changes-requested|commented] [--require-provenance] -- <cmd...>',
   '       botbadge trailers <role> [--machine M] [provenance flags]',
-  '       botbadge verify [rev] [--strict]',
+  '       botbadge verify [rev] [--strict]   (checks local Git attribution and trailers; not GitHub-authenticated)',
   '       botbadge audit [--last N]',
   '       botbadge doctor [--json]',
   '       botbadge badge [role] [--style flat|for-the-badge] [--format md|html]',

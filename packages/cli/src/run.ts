@@ -268,16 +268,26 @@ export interface LogEntry {
 export interface VerifyResult {
   ok: boolean;
   rev: string;
+  /** Local Git commit author attribution (not authenticated with GitHub). */
   author: string;
+  /** Local Git commit committer attribution (not authenticated with GitHub). */
+  committer: string;
+  /** Clarifies that verifyCommit inspects local Git attribution rather than GitHub-authenticated identities. */
+  attribution: 'local-git';
   trailers: Record<string, string>;
   allTrailers?: Record<string, string[]>;
   issues: string[];
 }
 
+/**
+ * Inspect local Git commit attribution (author, committer, and trailers) for provenance
+ * completeness and separation-of-duties conflicts. This reads local Git metadata only and
+ * does not authenticate identities with GitHub.
+ */
 export function verifyCommit(rev = 'HEAD', cwd = process.cwd(), strict = false): VerifyResult {
   const result = spawnSync('git', ['log', '-1', '--format=%an%n%ae%n%cn%n%ce%n%B', rev], { cwd, encoding: 'utf8' });
   if (result.status !== 0) {
-    return { ok: false, rev, author: '', trailers: {}, issues: [`Cannot read commit '${rev}'`] };
+    return { ok: false, rev, author: '', committer: '', attribution: 'local-git', trailers: {}, issues: [`Cannot read commit '${rev}'`] };
   }
   const lines = result.stdout.split(/\r?\n/);
   const author = (lines[0] ?? '').trim();
@@ -354,11 +364,9 @@ export function verifyCommit(rev = 'HEAD', cwd = process.cwd(), strict = false):
     addActor(author);
     const authorEmailActor = extractEmailActor(authorEmail);
     if (authorEmailActor) addActor(authorEmailActor);
-    if (committer.toLowerCase().endsWith('[bot]')) addActor(committer);
+    addActor(committer);
     const committerEmailActor = extractEmailActor(committerEmail);
-    if (committerEmailActor && committerEmailActor.toLowerCase().endsWith('[bot]')) {
-      addActor(committerEmailActor);
-    }
+    if (committerEmailActor) addActor(committerEmailActor);
     for (const v of allTrailers['Bot-Role'] ?? []) addActor(v);
     for (const v of allTrailers['Agent'] ?? []) addActor(v);
     for (const rawCoAuthor of allTrailers['Co-authored-by'] ?? []) {
@@ -372,7 +380,9 @@ export function verifyCommit(rev = 'HEAD', cwd = process.cwd(), strict = false):
         const dedupKey = reviewerNorm || reviewerRaw.toLowerCase();
         if (!seenReviewers.has(dedupKey)) {
           seenReviewers.add(dedupKey);
-          issues.push(`Separation-of-duties violation: commit author/role matches Reviewed-by (${reviewerRaw})`);
+          issues.push(
+            `Separation-of-duties violation: local Git attribution (author, committer, or trailer) matches Reviewed-by (${reviewerRaw})`,
+          );
         }
       }
     }
@@ -382,7 +392,7 @@ export function verifyCommit(rev = 'HEAD', cwd = process.cwd(), strict = false):
       if (!trailers[req]) issues.push(`Missing required trailer: ${req}`);
     }
   }
-  return { ok: issues.length === 0, rev, author, trailers, allTrailers, issues };
+  return { ok: issues.length === 0, rev, author, committer, attribution: 'local-git', trailers, allTrailers, issues };
 }
 
 export interface AuditSummary {

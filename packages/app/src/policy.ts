@@ -44,6 +44,8 @@ export interface PolicyEvaluationInput {
   commitsComplete?: boolean;
   /** False when the review list hit the pagination cap and later reviews may be missing. */
   reviewsComplete?: boolean;
+  /** False when the PR head/base changed concurrently while policy inputs were fetched. */
+  revisionConsistent?: boolean;
 }
 
 export interface PolicyEvaluationResult {
@@ -67,11 +69,34 @@ export interface CheckRunOutput {
 function stripInlineComment(raw: string): string {
   let inSingle = false;
   let inDouble = false;
+  let escaped = false;
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i];
-    if (ch === "'" && !inDouble) inSingle = !inSingle;
-    else if (ch === '"' && !inSingle) inDouble = !inDouble;
-    else if (ch === '#' && !inSingle && !inDouble) {
+    if (inDouble) {
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (inSingle) {
+      if (ch === "'") {
+        if (raw[i + 1] === "'") {
+          i += 1;
+          continue;
+        }
+        inSingle = false;
+      }
+      continue;
+    }
+    if (ch === "'") inSingle = true;
+    else if (ch === '"') inDouble = true;
+    else if (ch === '#') {
       if (i === 0 || /\s/.test(raw[i - 1])) {
         return raw.slice(0, i).trim();
       }
@@ -105,11 +130,106 @@ function parsePositiveInt(raw: string): number | undefined {
   return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 }
 
-function hasUnclosedQuote(raw: string): boolean {
+function parseQuotedPathScalar(s: string): { value?: string; error?: string } {
+  if (s.startsWith('"')) {
+    let out = '';
+    let escaped = false;
+    let closed = false;
+    for (let i = 1; i < s.length; i++) {
+      const ch = s[i];
+      if (escaped) {
+        if (ch === '"' || ch === '\\') out += ch;
+        else if (ch === 'n') out += '\n';
+        else if (ch === 't') out += '\t';
+        else out += `\\${ch}`;
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        if (i !== s.length - 1) {
+          return { error: 'unexpected text after closing quote in protected_paths.' };
+        }
+        closed = true;
+        break;
+      }
+      out += ch;
+    }
+    if (!closed) {
+      return { error: 'unclosed quote in protected_paths.' };
+    }
+    if (!out.trim()) {
+      return { error: 'empty entry in protected_paths.' };
+    }
+    return { value: out };
+  }
+
+  if (s.startsWith("'")) {
+    let out = '';
+    let closed = false;
+    for (let i = 1; i < s.length; i++) {
+      const ch = s[i];
+      if (ch === "'") {
+        if (s[i + 1] === "'") {
+          out += "'";
+          i += 1;
+          continue;
+        }
+        if (i !== s.length - 1) {
+          return { error: 'unexpected text after closing quote in protected_paths.' };
+        }
+        closed = true;
+        break;
+      }
+      out += ch;
+    }
+    if (!closed) {
+      return { error: 'unclosed quote in protected_paths.' };
+    }
+    if (!out.trim()) {
+      return { error: 'empty entry in protected_paths.' };
+    }
+    return { value: out };
+  }
+
+  return {};
+}
+
+function parsePathScalar(raw: string, inFlow: boolean): { value?: string; error?: string } {
   const s = raw.trim();
-  if (s.startsWith('"') && !(s.length >= 2 && s.endsWith('"'))) return true;
-  if (s.startsWith("'") && !(s.length >= 2 && s.endsWith("'"))) return true;
-  return false;
+  if (!s) {
+    return { error: 'empty entry in protected_paths.' };
+  }
+  if (s.startsWith('"') || s.startsWith("'")) {
+    return parseQuotedPathScalar(s);
+  }
+  if (s === '-' || s.startsWith('- ')) {
+    return { error: 'nested YAML structure is not allowed in protected_paths.' };
+  }
+  if (/^[|>][+-]?\d*$/.test(s)) {
+    return { error: 'multiline block scalar is not supported in protected_paths.' };
+  }
+  if (s.startsWith('&') || s.startsWith('!')) {
+    return { error: 'YAML anchors and tags are not supported in protected_paths.' };
+  }
+  if (/[\[\]{}]/.test(s)) {
+    return {
+      error: 'unsupported YAML flow collection or bracket syntax in protected_paths.',
+    };
+  }
+  if (/:(?:\s|$)/.test(s)) {
+    return { error: 'nested YAML structure is not allowed in protected_paths.' };
+  }
+  if (inFlow && s.includes(',')) {
+    return { error: 'malformed entry in protected_paths list.' };
+  }
+  if (s.includes('"') || s.includes("'")) {
+    return { error: 'unexpected quote character in protected_paths.' };
+  }
+  return { value: s };
 }
 
 function parseFlowArray(raw: string): { items: string[]; error?: string } {
@@ -122,25 +242,50 @@ function parseFlowArray(raw: string): { items: string[]; error?: string } {
   let escaped = false;
   for (let i = 0; i < inner.length; i++) {
     const ch = inner[i];
-    if (inDouble && escaped) {
+    if (inDouble) {
+      if (escaped) {
+        current += ch;
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\') {
+        current += ch;
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inDouble = false;
+      }
       current += ch;
-      escaped = false;
       continue;
     }
-    if (ch === '\\' && inDouble) {
+    if (inSingle) {
+      if (ch === "'") {
+        if (inner[i + 1] === "'") {
+          current += "''";
+          i += 1;
+          continue;
+        }
+        inSingle = false;
+      }
       current += ch;
-      escaped = true;
       continue;
     }
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
+    if (ch === '"') {
+      inDouble = true;
       current += ch;
-    } else if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
+    } else if (ch === "'") {
+      inSingle = true;
       current += ch;
-    } else if (ch === ',' && !inSingle && !inDouble) {
-      const cleaned = unquoteScalar(current);
-      if (cleaned) items.push(cleaned);
+    } else if (ch === '[' || ch === ']' || ch === '{' || ch === '}') {
+      return {
+        items: [],
+        error: 'nested or unbalanced collection syntax is not allowed in protected_paths list.',
+      };
+    } else if (ch === ',') {
+      const parsed = parsePathScalar(current, true);
+      if (parsed.error) return { items: [], error: parsed.error };
+      items.push(parsed.value!);
       current = '';
     } else {
       current += ch;
@@ -149,8 +294,13 @@ function parseFlowArray(raw: string): { items: string[]; error?: string } {
   if (inSingle || inDouble) {
     return { items: [], error: 'unclosed quote in protected_paths list.' };
   }
-  const last = unquoteScalar(current);
-  if (last) items.push(last);
+  if (current.trim() !== '') {
+    const parsed = parsePathScalar(current, true);
+    if (parsed.error) return { items: [], error: parsed.error };
+    items.push(parsed.value!);
+  } else if (items.length === 0) {
+    return { items: [], error: 'empty entry in protected_paths list.' };
+  }
   return { items };
 }
 
@@ -232,25 +382,11 @@ export function parsePolicyYaml(yaml: string | null | undefined): BotBadgePolicy
           continue;
         }
         const itemClean = stripInlineComment(listMatch[2] ?? '');
-        if (!itemClean) {
-          errors.push(`Line ${lineNumber}: empty entry under protected_paths.`);
-        } else if (hasUnclosedQuote(itemClean)) {
-          errors.push(`Line ${lineNumber}: unclosed quote under protected_paths.`);
-        } else if (
-          itemClean === '-' ||
-          itemClean.startsWith('- ') ||
-          (!itemClean.startsWith('"') &&
-            !itemClean.startsWith("'") &&
-            /^[A-Za-z_][A-Za-z0-9_-]*:(?:\s|$)/.test(itemClean))
-        ) {
-          errors.push(`Line ${lineNumber}: nested YAML structure is not allowed under protected_paths.`);
-        } else {
-          const val = unquoteScalar(itemClean);
-          if (!val) {
-            errors.push(`Line ${lineNumber}: empty entry under protected_paths.`);
-          } else if (!currentArrayIgnore) {
-            policy.protected_paths.push(val);
-          }
+        const parsed = parsePathScalar(itemClean, false);
+        if (parsed.error) {
+          errors.push(`Line ${lineNumber}: ${parsed.error}`);
+        } else if (!currentArrayIgnore && parsed.value) {
+          policy.protected_paths.push(parsed.value);
         }
       } else {
         errors.push(`Line ${lineNumber}: list entry is not under protected_paths.`);
@@ -344,13 +480,10 @@ export function parsePolicyYaml(yaml: string | null | undefined): BotBadgePolicy
             if (parsed.error) errors.push(`Line ${lineNumber}: ${parsed.error}`);
             else policy.protected_paths = parsed.items;
           }
-        } else if (rawVal.endsWith(']') || rawVal.startsWith('{') || rawVal.endsWith('}')) {
-          errors.push(`Line ${lineNumber}: protected_paths must be a list of file patterns.`);
-        } else if (hasUnclosedQuote(rawVal)) {
-          errors.push(`Line ${lineNumber}: unclosed quote in protected_paths.`);
         } else {
-          const single = unquoteScalar(rawVal);
-          if (single) policy.protected_paths.push(single);
+          const parsed = parsePathScalar(rawVal, false);
+          if (parsed.error) errors.push(`Line ${lineNumber}: ${parsed.error}`);
+          else if (parsed.value) policy.protected_paths.push(parsed.value);
         }
         break;
       }
@@ -462,6 +595,23 @@ export function evaluatePolicy(input: PolicyEvaluationInput): PolicyEvaluationRe
   const { policy, provenance, files } = input;
   const violations: string[] = [];
   const notes: string[] = [];
+
+  // Fail closed immediately if PR head/base moved concurrently while reading files, commits, or reviews.
+  if (input.revisionConsistent === false) {
+    return {
+      passed: false,
+      conclusion: 'failure',
+      violations: [
+        'This pull request changed while BotBadge was reading it, so its files, commits, and reviews could not be matched to this commit.',
+      ],
+      notes: [],
+      protectedPathsMatched: [],
+      fileCount: 0,
+      lineCount: 0,
+      labels: [],
+      provenance,
+    };
+  }
 
   const fileCount = files.length;
   const lineCount = files.reduce(

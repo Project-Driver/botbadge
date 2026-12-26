@@ -457,6 +457,16 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
         { status: 200 },
       );
     }
+    if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/pulls/101') {
+      return new Response(
+        JSON.stringify({
+          head: { sha: 'abc123def456' },
+          base: { ref: 'main', sha: 'base-main-sha' },
+          commits: 1,
+        }),
+        { status: 200 },
+      );
+    }
     if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/pulls/101/files') {
       return new Response(
         JSON.stringify([{ filename: 'migrations/0042_users.sql', additions: 15, deletions: 0 }]),
@@ -897,6 +907,16 @@ test('end-to-end pull_request_review dismissed flips check run from success back
         { status: 200 },
       );
     }
+    if (method === 'GET' && url.pathname.endsWith('/pulls/5')) {
+      return new Response(
+        JSON.stringify({
+          head: { sha: 'sha5' },
+          base: { ref: 'main', sha: 'base-5' },
+          commits: 1,
+        }),
+        { status: 200 },
+      );
+    }
     if (method === 'GET' && url.pathname.endsWith('/pulls/5/files')) {
       return new Response(JSON.stringify([{ filename: 'migrations/001.sql', additions: 4, deletions: 0 }]), { status: 200 });
     }
@@ -1144,6 +1164,16 @@ test('listPullRequestCommits detects 250-commit cap and count mismatch, and poli
     if (method === 'GET' && url.pathname.endsWith('/contents/.github/botbadge.yml')) {
       return new Response(null, { status: 404 });
     }
+    if (method === 'GET' && url.pathname.endsWith('/pulls/9')) {
+      return new Response(
+        JSON.stringify({
+          head: { sha: 'c1' },
+          base: { ref: 'main', sha: 'base-9' },
+          commits: 260,
+        }),
+        { status: 200 },
+      );
+    }
     if (method === 'GET' && url.pathname.endsWith('/pulls/9/files')) {
       return new Response(JSON.stringify([{ filename: 'src/a.ts', additions: 2, deletions: 0 }]), { status: 200 });
     }
@@ -1385,4 +1415,289 @@ test('YAML policy parser rejects duplicate keys and invalid mapping/list indenta
   assert.equal(validZero.errors, undefined);
   assert.deepEqual(validZero.protected_paths, ['.github/**', 'migrations/**']);
   assert.equal(validZero.max_files, 10);
+});
+
+test('concurrent PR push with the same commit count fails closed and never issues a passing Check Run on stale headSha', async () => {
+  // Unit check: listPullRequestCommits fails closed when commit count matches (1 === 1) but tip SHA differs.
+  const tipMismatch = await createGitHubApi('t', {
+    fetchImpl: (async () =>
+      new Response(
+        JSON.stringify([
+          { sha: 'sha-v2', author: { login: 'alice', type: 'User' }, commit: { message: 'docs: harmless' } },
+        ]),
+        { status: 200 },
+      )) as typeof fetch,
+  }).listPullRequestCommits('acme', 'app', 12, 1, 'sha-v1');
+  assert.equal(tipMismatch.commits.length, 1);
+  assert.equal(tipMismatch.countComplete, true);
+  assert.equal(tipMismatch.headMatches, false);
+  assert.equal(tipMismatch.complete, false);
+
+  const tipMatch = await createGitHubApi('t', {
+    fetchImpl: (async () =>
+      new Response(
+        JSON.stringify([
+          { sha: 'sha-v1', author: { login: 'alice', type: 'User' }, commit: { message: 'docs: harmless' } },
+        ]),
+        { status: 200 },
+      )) as typeof fetch,
+  }).listPullRequestCommits('acme', 'app', 12, 1, 'sha-v1');
+  assert.equal(tipMatch.headMatches, true);
+  assert.equal(tipMatch.complete, true);
+
+  // End-to-end webhook checks for pre-fetch, mid-fetch, and commit-tip concurrent updates with the same commit count (1).
+  const { pkcs8Pem } = makeEphemeralRsaKeys();
+  const secret = 'race-secret';
+  const env: WorkerEnv = {
+    GITHUB_APP_ID: '551122',
+    GITHUB_PRIVATE_KEY_PEM: pkcs8Pem,
+    GITHUB_WEBHOOK_SECRET: secret,
+    GITHUB_API_BASE: 'https://api.github.test',
+  };
+
+  for (const mode of ['before-fetch', 'mid-fetch', 'tip-mismatch'] as const) {
+    let prFetchCalls = 0;
+    let postedCheckRun: Record<string, unknown> | null = null;
+    let labelCalls = 0;
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(String(input));
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'POST' && url.pathname === '/app/installations/12/access_tokens') {
+        return new Response(JSON.stringify({ token: 'ghs_tok', expires_at: '2026-12-26T12:00:00Z' }), { status: 201 });
+      }
+      if (method === 'GET' && url.pathname === '/repos/acme/app/pulls/12') {
+        prFetchCalls += 1;
+        const sha =
+          mode === 'before-fetch'
+            ? 'sha-v2'
+            : mode === 'mid-fetch' && prFetchCalls >= 2
+              ? 'sha-v2'
+              : 'sha-v1';
+        return new Response(
+          JSON.stringify({ head: { sha }, base: { ref: 'main', sha: 'base-1' }, commits: 1 }),
+          { status: 200 },
+        );
+      }
+      if (method === 'GET' && url.pathname.endsWith('/contents/.github/botbadge.yml')) {
+        return new Response(
+          JSON.stringify({
+            type: 'file',
+            encoding: 'base64',
+            content: Buffer.from('protected_paths:\n  - .github/**\n', 'utf8').toString('base64'),
+          }),
+          { status: 200 },
+        );
+      }
+      if (method === 'GET' && url.pathname.endsWith('/pulls/12/files')) {
+        // Concurrent revision only touches README.md (would pass if accepted for sha-v1!).
+        return new Response(JSON.stringify([{ filename: 'README.md', additions: 1, deletions: 0 }]), { status: 200 });
+      }
+      if (method === 'GET' && url.pathname.endsWith('/pulls/12/commits')) {
+        const commitSha = mode === 'mid-fetch' ? 'sha-v1' : 'sha-v2';
+        return new Response(
+          JSON.stringify([
+            {
+              sha: commitSha,
+              author: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+              commit: { message: 'docs: readme\n\nBot-Role: software-engineer\nEngine: codex' },
+            },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (method === 'GET' && url.pathname.endsWith('/pulls/12/reviews')) {
+        return new Response(JSON.stringify([{ user: { login: 'omar', type: 'User' }, state: 'APPROVED' }]), { status: 200 });
+      }
+      if (method === 'GET' && url.pathname.endsWith('/commits/sha-v1/check-runs')) {
+        return new Response(JSON.stringify({ check_runs: [] }), { status: 200 });
+      }
+      if (method === 'POST' && url.pathname.endsWith('/check-runs')) {
+        postedCheckRun = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(JSON.stringify({ id: 912 }), { status: 201 });
+      }
+      if (method === 'POST' && url.pathname.endsWith('/issues/12/labels')) {
+        labelCalls += 1;
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      throw new Error(`Unexpected ${method} ${url.toString()} in mode=${mode}`);
+    };
+
+    const payload = JSON.stringify({
+      action: 'synchronize',
+      installation: { id: 12 },
+      repository: { id: 34, name: 'app', owner: { login: 'acme' } },
+      pull_request: {
+        number: 12,
+        body: 'Requested-by: @omar\nRequester-kind: human',
+        commits: 1,
+        user: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+        head: { sha: 'sha-v1' },
+        base: { ref: 'main' },
+        labels: [],
+      },
+    });
+
+    const res = await handleRequest(
+      new Request('https://botbadge.example.com/webhook/github', {
+        method: 'POST',
+        headers: { 'X-GitHub-Event': 'pull_request', 'X-Hub-Signature-256': signWebhook(payload, secret) },
+        body: payload,
+      }),
+      env,
+      { fetchImpl: mockFetch },
+    );
+
+    assert.equal(res.status, 200, `mode=${mode}`);
+    const json = (await res.json()) as { conclusion: string; labelsAdded: string[]; violations: string[] };
+    assert.equal(json.conclusion, 'failure', `mode=${mode} must never issue a passing Check Run`);
+    assert.deepEqual(json.labelsAdded, [], `mode=${mode} must not apply labels from a mismatched revision`);
+    assert.equal(labelCalls, 0, `mode=${mode} must skip label POST`);
+    assert.ok(json.violations.some((v) => v.includes('changed while BotBadge was reading it')), `mode=${mode}`);
+    assert.ok(postedCheckRun, `mode=${mode}`);
+    assert.equal((postedCheckRun as { head_sha: string }).head_sha, 'sha-v1');
+    assert.equal((postedCheckRun as { conclusion: string }).conclusion, 'failure');
+    const output = (postedCheckRun as { output: { title: string; summary: string; text: string } }).output;
+    assert.ok(!/verified/i.test(output.title + output.summary + output.text));
+    assert.ok(!/[\u2013\u2014]/.test(output.title + output.summary + output.text));
+  }
+});
+
+test('human committer who differs from author on an agent PR is blocked from self-approving', () => {
+  // Agent PR authored by bot, committed by human alice, who then attempts to approve.
+  const humanCommitterSelfApprove = extractProvenance({
+    authorLogin: 'acme-software-engineer[bot]',
+    authorType: 'Bot',
+    prBody: 'Requested-by: @omar\nRequester-kind: human',
+    commits: [
+      {
+        message: 'feat: migration\n\nBot-Role: software-engineer\nEngine: codex',
+        authorLogin: 'acme-software-engineer[bot]',
+        authorType: 'Bot',
+        committerLogin: 'alice',
+        committerType: 'User',
+      },
+    ],
+    reviews: [{ userLogin: 'alice', userType: 'User', state: 'APPROVED' }],
+  });
+
+  assert.equal(humanCommitterSelfApprove.isAgentPr, true);
+  assert.equal(humanCommitterSelfApprove.separationOfDutiesViolations.length, 1);
+  assert.match(humanCommitterSelfApprove.separationOfDutiesViolations[0], /alice/);
+
+  const policy = parsePolicyYaml('require_human_approval: true\nprotected_paths:\n  - migrations/**\n');
+  const blockedEval = evaluatePolicy({
+    policy,
+    provenance: humanCommitterSelfApprove,
+    files: [{ filename: 'migrations/001.sql', additions: 5, deletions: 0 }],
+  });
+  assert.equal(blockedEval.passed, false);
+  assert.equal(blockedEval.conclusion, 'failure');
+  assert.ok(blockedEval.violations.some((v) => v.includes('alice')));
+
+  const out = formatCheckRunOutput(blockedEval, policy);
+  assert.ok(!/verified/i.test(out.title + out.summary + out.text));
+  assert.ok(!/[\u2013\u2014]/.test(out.title + out.summary + out.text));
+
+  // Independent human reviewer (omar) can still approve when alice committed.
+  const independentApprove = extractProvenance({
+    authorLogin: 'acme-software-engineer[bot]',
+    authorType: 'Bot',
+    commits: [
+      {
+        message: 'feat: migration\n\nBot-Role: software-engineer\nEngine: codex',
+        authorLogin: 'acme-software-engineer[bot]',
+        authorType: 'Bot',
+        committerLogin: 'alice',
+        committerType: 'User',
+      },
+    ],
+    reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }],
+  });
+  assert.equal(independentApprove.separationOfDutiesViolations.length, 0);
+  assert.equal(
+    evaluatePolicy({
+      policy,
+      provenance: independentApprove,
+      files: [{ filename: 'migrations/001.sql', additions: 5, deletions: 0 }],
+    }).passed,
+    true,
+  );
+
+  // Purely human PR with a different human committer stays non-agent when approved by an independent reviewer.
+  const humanOnly = extractProvenance({
+    authorLogin: 'bob',
+    authorType: 'User',
+    commits: [
+      {
+        message: 'docs: tweak readme',
+        authorLogin: 'bob',
+        authorType: 'User',
+        committerLogin: 'alice',
+        committerType: 'User',
+      },
+    ],
+    reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }],
+  });
+  assert.equal(humanOnly.isAgentPr, false);
+  assert.equal(humanOnly.separationOfDutiesViolations.length, 0);
+});
+
+test('YAML policy parser rejects flow collections inside block entries and nested or malformed inline lists', () => {
+  const rejectedCases = [
+    // Unquoted flow collections inside block entries
+    'protected_paths:\n  - [.github/**, migrations/**]\n',
+    'protected_paths:\n  - {path: .github/**}\n',
+    'protected_paths:\n  - [.github/**\n',
+    'protected_paths:\n  - .github/**]\n',
+    'protected_paths:\n  - ".github/**", "migrations/**"\n',
+    'protected_paths:\n  - ".github/**" extra\n',
+    'protected_paths:\n  - ""\n',
+    'protected_paths:\n  - .github: true\n',
+    'protected_paths:\n  - |\n',
+    'protected_paths:\n  - &anchor .github/**\n',
+    'protected_paths:\n  - foo"bar\n',
+    // Nested collections and malformed items inside inline flow lists
+    'protected_paths: [[.github/**], migrations/**]\n',
+    'protected_paths: [[.github/**, migrations/**]]\n',
+    'protected_paths: [{path: .github/**}]\n',
+    'protected_paths: [.github/**], [migrations/**]\n',
+    'protected_paths: [".github/**" "migrations/**"]\n',
+    'protected_paths: [.github/**, , migrations/**]\n',
+    'protected_paths: [, .github/**]\n',
+    'protected_paths: [path: .github/**]\n',
+    'protected_paths: [""]\n',
+    'protected_paths: { path: .github/** }\n',
+  ];
+
+  for (const raw of rejectedCases) {
+    const parsed = parsePolicyYaml(raw);
+    assert.ok(parsed.errors && parsed.errors.length > 0, `expected policy error for:\n${raw}`);
+    const evalRes = evaluatePolicy({
+      policy: parsed,
+      provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+      files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
+    });
+    assert.equal(evalRes.passed, false, `bot PR must fail closed for:\n${raw}`);
+  }
+
+  // Valid quoted scalars containing brackets/braces and zero-indented lists still parse cleanly.
+  const quotedBlock = parsePolicyYaml([
+    'protected_paths:',
+    '- "app/[id]/page.tsx"',
+    "- 'src/{a,b}.ts'",
+    '- .github/**',
+  ].join('\n'));
+  assert.equal(quotedBlock.errors, undefined);
+  assert.deepEqual(quotedBlock.protected_paths, ['app/[id]/page.tsx', 'src/{a,b}.ts', '.github/**']);
+
+  const quotedInline = parsePolicyYaml(
+    'protected_paths: [".github/**", "app/[id]/page.tsx", \'src/{a,b}.ts\']\n',
+  );
+  assert.equal(quotedInline.errors, undefined);
+  assert.deepEqual(quotedInline.protected_paths, ['.github/**', 'app/[id]/page.tsx', 'src/{a,b}.ts']);
+
+  const emptyInline = parsePolicyYaml('protected_paths: []\n');
+  assert.equal(emptyInline.errors, undefined);
+  assert.deepEqual(emptyInline.protected_paths, []);
 });
