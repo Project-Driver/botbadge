@@ -21,10 +21,12 @@ export const TRAILER_KEYS = [
   'Tier',
   'Reviewed-by',
   'Review-verdict',
+  'Co-authored-by',
 ] as const;
 
 export type TrailerKey = (typeof TRAILER_KEYS)[number];
 export type TrailerMap = Partial<Record<TrailerKey, string>>;
+export type TrailerListMap = Partial<Record<TrailerKey, string[]>>;
 
 export interface CommitSummary {
   sha?: string;
@@ -32,6 +34,8 @@ export interface CommitSummary {
   authorLogin?: string | null;
   authorType?: string | null;
   authorName?: string | null;
+  committerLogin?: string | null;
+  committerType?: string | null;
 }
 
 export interface ReviewSummary {
@@ -46,11 +50,14 @@ export interface ProvenanceInput {
   authorType?: string | null;
   prBody?: string | null;
   commits?: CommitSummary[];
+  /** False when commit history hit GitHub's 250-commit limit or did not match the PR commit count. */
+  commitsComplete?: boolean;
   reviews?: ReviewSummary[];
 }
 
 export interface ProvenanceReport {
   isAgentPr: boolean;
+  commitsComplete: boolean;
   authorLogin: string;
   authorIsBot: boolean;
   detectedRole?: string;
@@ -106,10 +113,11 @@ export function detectRoleFromLogin(login: string): KnownBotRole | undefined {
 }
 
 /**
- * Parse BotBadge trailers from a commit message or PR body.
+ * Parse all BotBadge and attribution trailer values from a commit message or PR body,
+ * preserving every repeated occurrence in order.
  */
-export function parseTrailers(text: string | null | undefined): TrailerMap {
-  const out: TrailerMap = {};
+export function parseAllTrailers(text: string | null | undefined): TrailerListMap {
+  const out: TrailerListMap = {};
   if (!text) return out;
   for (const rawLine of text.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -119,11 +127,60 @@ export function parseTrailers(text: string | null | undefined): TrailerMap {
     if (!canon) continue;
     const value = match[2].trim();
     if (value) {
-      out[canon] = value;
+      const list = out[canon];
+      if (list) list.push(value);
+      else out[canon] = [value];
     }
   }
   return out;
 }
+
+function latestTrailersFromAll(all: TrailerListMap): TrailerMap {
+  const out: TrailerMap = {};
+  for (const key of TRAILER_KEYS) {
+    const values = all[key];
+    if (!values || values.length === 0) continue;
+    for (const val of values) {
+      if (key === 'Engine' && isPlaceholderEngine(val) && !isPlaceholderEngine(out.Engine)) {
+        continue;
+      }
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+/**
+ * Parse BotBadge trailers from a commit message or PR body (latest value per key).
+ */
+export function parseTrailers(text: string | null | undefined): TrailerMap {
+  return latestTrailersFromAll(parseAllTrailers(text));
+}
+
+function extractCoAuthorActors(raw: string): string[] {
+  const actors: string[] = [];
+  const emailMatch = raw.match(/<([^>]+)>/);
+  const namePart = (emailMatch ? raw.slice(0, emailMatch.index) : raw).trim();
+  if (namePart) actors.push(namePart);
+  if (emailMatch) {
+    const email = emailMatch[1].trim();
+    const at = email.indexOf('@');
+    if (at > 0) {
+      const local = email.slice(0, at).trim();
+      const domain = email.slice(at + 1).trim().toLowerCase();
+      if (domain === 'users.noreply.github.com') {
+        const login = local.replace(/^\d+\+/, '').trim();
+        if (login) actors.push(login);
+      } else if (isBotLogin(local)) {
+        actors.push(local);
+      }
+    }
+  }
+  return actors;
+}
+
+/** Commit text shown inside a sentence: no line breaks and no markdown of its own. */
+const plain = (v: string): string => v.replace(/[\u0000-\u001f\u007f\u2028\u2029`|<>*_()#!]+/g, ' ').trim().slice(0, 80);
 
 function isPlaceholderEngine(value: string | undefined): boolean {
   if (!value) return true;
@@ -152,18 +209,51 @@ export function extractProvenance(input: ProvenanceInput): ProvenanceReport {
   const authorLogin = input.authorLogin.trim();
   const authorIsBot = isBotLogin(authorLogin, input.authorType);
   const detectedRole = detectRoleFromLogin(authorLogin);
+  const commitsComplete = input.commitsComplete !== false;
 
-  let trailers = parseTrailers(input.prBody);
+  const prAllTrailers = parseAllTrailers(input.prBody);
+  let trailers = latestTrailersFromAll(prAllTrailers);
+  const trailerRoles: string[] = [...(prAllTrailers['Bot-Role'] ?? [])];
+  const trailerAgents: string[] = [...(prAllTrailers['Agent'] ?? [])];
+  const trailerReviewedBy: string[] = [...(prAllTrailers['Reviewed-by'] ?? [])];
+  const trailerCoAuthors: string[] = [...(prAllTrailers['Co-authored-by'] ?? [])];
   const commitAuthorBots: string[] = [];
+  const commitActors: string[] = [];
 
   for (const commit of input.commits ?? []) {
-    trailers = mergeTrailers(trailers, parseTrailers(commit.message));
+    const commitAllTrailers = parseAllTrailers(commit.message);
+    if (commitAllTrailers['Bot-Role']) trailerRoles.push(...commitAllTrailers['Bot-Role']);
+    if (commitAllTrailers['Agent']) trailerAgents.push(...commitAllTrailers['Agent']);
+    if (commitAllTrailers['Reviewed-by']) trailerReviewedBy.push(...commitAllTrailers['Reviewed-by']);
+    if (commitAllTrailers['Co-authored-by']) trailerCoAuthors.push(...commitAllTrailers['Co-authored-by']);
+    trailers = mergeTrailers(trailers, latestTrailersFromAll(commitAllTrailers));
+
     const cLogin = (commit.authorLogin ?? '').trim();
     const cName = (commit.authorName ?? '').trim();
-    if (cLogin && isBotLogin(cLogin, commit.authorType)) {
-      commitAuthorBots.push(cLogin);
-    } else if (cName && isBotLogin(cName)) {
+    const committerLogin = (commit.committerLogin ?? '').trim();
+    if (cLogin) {
+      commitActors.push(cLogin);
+      if (isBotLogin(cLogin, commit.authorType)) {
+        commitAuthorBots.push(cLogin);
+      }
+    }
+    if (cName && isBotLogin(cName)) {
       commitAuthorBots.push(cName);
+    }
+    if (committerLogin) {
+      commitActors.push(committerLogin);
+      if (isBotLogin(committerLogin, commit.committerType)) {
+        commitAuthorBots.push(committerLogin);
+      }
+    }
+  }
+
+  for (const rawCoAuthor of trailerCoAuthors) {
+    for (const actor of extractCoAuthorActors(rawCoAuthor)) {
+      commitActors.push(actor);
+      if (isBotLogin(actor)) {
+        commitAuthorBots.push(actor);
+      }
     }
   }
 
@@ -222,47 +312,55 @@ export function extractProvenance(input: ProvenanceInput): ProvenanceReport {
     if (r) authorActorSet.add(r);
   };
   addActor(authorLogin);
+  addActor(detectedRole);
   addActor(role);
-  addActor(trailers['Agent']);
+  for (const r of trailerRoles) addActor(r);
+  for (const a of trailerAgents) addActor(a);
   for (const b of commitAuthorBots) addActor(b);
+  for (const c of commitActors) addActor(c);
 
   const separationOfDutiesViolations: string[] = [];
 
   const reviewedBy = trailers['Reviewed-by'];
-  if (reviewedBy) {
-    const reviewerNorm = normalizeActor(reviewedBy);
-    const reviewerRole = detectRoleFromLogin(reviewedBy);
+  const seenSelfReviewed = new Set<string>();
+  for (const reviewedByVal of trailerReviewedBy) {
+    const reviewerNorm = normalizeActor(reviewedByVal);
+    const reviewerRole = detectRoleFromLogin(reviewedByVal);
     if (
       authorActorSet.has(reviewerNorm) ||
       (reviewerRole && authorActorSet.has(reviewerRole))
     ) {
-      separationOfDutiesViolations.push(
-        `Separation-of-duties conflict: PR author/role matches Reviewed-by trailer (${reviewedBy})`,
-      );
+      const dedupKey = reviewerNorm || reviewedByVal.toLowerCase();
+      if (!seenSelfReviewed.has(dedupKey)) {
+        seenSelfReviewed.add(dedupKey);
+        const subject = isBotLogin(reviewedByVal) ? 'bot' : 'contributor';
+        separationOfDutiesViolations.push(
+          `The commits name the same ${subject} as author and reviewer: ${plain(reviewedByVal)}`,
+        );
+      }
     }
   }
 
   for (const approver of approvers) {
     const approverNorm = normalizeActor(approver);
     const approverRole = detectRoleFromLogin(approver);
-    const sameLogin = normalizeActor(authorLogin) === approverNorm;
-    const sameCommitBot = commitAuthorBots.some((b) => normalizeActor(b) === approverNorm);
-    const sameRole = Boolean(
-      approverRole && role && approverRole === role.trim().toLowerCase(),
-    );
-    const sameAgent =
-      Boolean(trailers['Agent']) &&
-      normalizeActor(trailers['Agent']!) === approverNorm;
-
-    if (sameLogin || sameCommitBot || sameRole || sameAgent) {
+    if (
+      authorActorSet.has(approverNorm) ||
+      Boolean(approverRole && authorActorSet.has(approverRole))
+    ) {
+      const reviewEntry = latestReviewByUser.get(approver.toLowerCase());
+      const approverIsBot = reviewEntry ? reviewEntry.isBot : isBotLogin(approver);
       separationOfDutiesViolations.push(
-        `Separation-of-duties conflict: approving reviewer (${approver}) matches PR author/role (${role ?? authorLogin})`,
+        approverIsBot
+          ? `A bot approved its own work: ${plain(approver)}`
+          : `A contributor cannot approve their own work: ${plain(approver)}`,
       );
     }
   }
 
   return {
     isAgentPr,
+    commitsComplete,
     authorLogin,
     authorIsBot,
     detectedRole,

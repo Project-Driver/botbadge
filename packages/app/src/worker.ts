@@ -1,12 +1,14 @@
 // Cloudflare Worker entry point for the BotBadge GitHub Marketplace Companion App.
 import { getInstallationToken, verifyWebhookSignature, type AppPermissions } from './crypto.js';
-import { CHECK_RUN_NAME, createGitHubApi } from './github.js';
-import { evaluatePolicy, formatCheckRunOutput, parsePolicyYaml } from './policy.js';
+import { CHECK_RUN_NAME, createGitHubApi, isValidRevisionSha } from './github.js';
+import { DEFAULT_POLICY, evaluatePolicy, formatCheckRunOutput, parsePolicyYaml } from './policy.js';
 import { extractProvenance } from './provenance.js';
 
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 export const HOMEPAGE_URL = 'https://project-driver.com/botbadge/';
 export const REPOSITORY_URL = 'https://github.com/Project-Driver/botbadge';
+export const PRIVACY_URL = `${REPOSITORY_URL}/blob/main/PRIVACY.md`;
+export const SUPPORT_URL = `${REPOSITORY_URL}/blob/main/SUPPORT.md`;
 
 // Minimal companion app permissions: read-only code/PRs + checks/labels write. NEVER contents: write.
 export const COMPANION_PERMISSIONS: AppPermissions = {
@@ -69,7 +71,7 @@ export function buildAppManifest(baseUrl = 'https://botbadge-app.project-driver.
   return {
     name: 'BotBadge',
     description:
-      'Free, open-source AI agent provenance checks, separation-of-duties verification, and auto-labeling for GitHub pull requests.',
+      'Shows which bot made each pull request, and holds bot changes to rules you set. Free and open source.',
     url: HOMEPAGE_URL,
     hook_attributes: {
       url: `${origin}/webhook/github`,
@@ -87,28 +89,25 @@ function renderLandingHtml(): string {
   return `<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>BotBadge GitHub App</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BotBadge for GitHub</title>
   <style>
-    body { font-family: system-ui, -apple-system, sans-serif; max-width: 640px; margin: 56px auto; padding: 0 20px; color: #111; line-height: 1.5; }
-    .card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 28px; }
-    a { color: #0f62fe; text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    code { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; }
+    :root { color-scheme: dark; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: linear-gradient(120deg, #0a1524, #16325c); color: #fff; font: 18px/1.6 system-ui, sans-serif; }
+    main { max-width: 620px; padding: 48px 24px; }
+    h1 { font-size: 38px; line-height: 1.15; margin: 0 0 12px; }
+    p { color: #dbe7fb; margin: 0 0 24px; }
+    nav { display: flex; flex-wrap: wrap; gap: 20px; }
+    a { color: #9cc4ff; }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h1>BotBadge Companion App</h1>
-    <p>Free, MIT-licensed AI agent provenance checks, separation-of-duties enforcement, and PR auto-labeling for GitHub. Zero keys stored for your bots; read-only repository contents.</p>
-    <ul>
-      <li>Website &amp; docs: <a href="${HOMEPAGE_URL}">${HOMEPAGE_URL}</a></li>
-      <li>Source code (MIT): <a href="${REPOSITORY_URL}">${REPOSITORY_URL}</a></li>
-      <li>Health: <code>GET /health</code></li>
-      <li>App Manifest: <code>GET /manifest</code></li>
-    </ul>
-  </div>
+  <main>
+    <h1>Know which bot changed your code</h1>
+    <p>BotBadge adds one check to each pull request. It shows which bot made the change, and holds it to the rules you set. It cannot change your code.</p>
+    <nav><a href="${HOMEPAGE_URL}">About BotBadge</a> <a href="${REPOSITORY_URL}">Source code</a> <a href="${PRIVACY_URL}">Privacy</a> <a href="${SUPPORT_URL}">Support</a></nav>
+  </main>
 </body>
 </html>`;
 }
@@ -125,8 +124,10 @@ interface PullRequestPayload {
   pull_request?: {
     number?: number;
     body?: string | null;
+    commits?: number;
     user?: { login?: string; type?: string };
     head?: { sha?: string };
+    base?: { ref?: string; sha?: string };
     labels?: Array<{ name?: string }>;
   };
 }
@@ -141,7 +142,8 @@ async function processPullRequestEvent(
   if (event === 'pull_request' && !HANDLED_PR_ACTIONS.has(action)) {
     return jsonResponse({ ok: true, ignored: true, event, action });
   }
-  if (event === 'pull_request_review' && action !== 'submitted') {
+  // A withdrawn approval matters as much as a given one.
+  if (event === 'pull_request_review' && action !== 'submitted' && action !== 'dismissed') {
     return jsonResponse({ ok: true, ignored: true, event, action });
   }
 
@@ -152,9 +154,22 @@ async function processPullRequestEvent(
   const pr = payload.pull_request;
   const pullNumber = pr?.number;
   const headSha = pr?.head?.sha;
+  const baseRef = pr?.base?.ref;
+  const payloadBaseSha = pr?.base?.sha;
   const authorLogin = pr?.user?.login;
 
-  if (!installationId || !repoId || !owner || !repoName || !pullNumber || !headSha || !authorLogin) {
+  const validIds =
+    typeof installationId === 'number' &&
+    Number.isSafeInteger(installationId) &&
+    installationId > 0 &&
+    typeof repoId === 'number' &&
+    Number.isSafeInteger(repoId) &&
+    repoId > 0 &&
+    typeof pullNumber === 'number' &&
+    Number.isSafeInteger(pullNumber) &&
+    pullNumber > 0;
+
+  if (!validIds || !owner || !repoName || !headSha || !baseRef || !authorLogin) {
     return jsonResponse({ ok: false, error: 'Webhook payload missing required pull request fields' }, 400);
   }
 
@@ -173,25 +188,104 @@ async function processPullRequestEvent(
     apiBase,
   );
 
-  const gh = createGitHubApi(token, { apiBase, fetchImpl });
+  const gh = createGitHubApi(token, { apiBase, fetchImpl, appId: env.GITHUB_APP_ID });
 
-  const [policyYaml, files, commits, reviews] = await Promise.all([
-    gh.fetchPolicyFile(owner, repoName, headSha),
-    gh.listPullRequestFiles(owner, repoName, pullNumber),
-    gh.listPullRequestCommits(owner, repoName, pullNumber),
-    gh.listPullRequestReviews(owner, repoName, pullNumber),
-  ]);
+  // Verify PR head and base consistency before and after fetching PR inputs, and bind both
+  // policy and changed files directly to exact commit SHAs (`baseSha` and `baseSha...headSha`)
+  // so an intervening push cannot pair another revision's inputs with a Check Run on headSha.
+  const prBefore = await gh.getPullRequest(owner, repoName, pullNumber);
+  const baseSha = prBefore.baseSha;
+  const beforeMatches =
+    isValidRevisionSha(headSha) &&
+    isValidRevisionSha(baseSha) &&
+    prBefore.headSha === headSha &&
+    prBefore.baseRef === baseRef &&
+    (payloadBaseSha === undefined || baseSha === payloadBaseSha) &&
+    (pr?.commits === undefined ||
+      prBefore.commits === undefined ||
+      prBefore.commits === pr.commits);
 
-  const policy = parsePolicyYaml(policyYaml);
-  const provenance = extractProvenance({
-    authorLogin,
-    authorType: pr?.user?.type,
-    prBody: pr?.body,
-    commits,
-    reviews,
-  });
+  let policy = DEFAULT_POLICY;
+  let evaluation;
 
-  const evaluation = evaluatePolicy({ policy, provenance, files });
+  if (!beforeMatches || !isValidRevisionSha(baseSha)) {
+    const provenance = extractProvenance({
+      authorLogin,
+      authorType: pr?.user?.type,
+      prBody: pr?.body,
+    });
+    evaluation = evaluatePolicy({
+      policy,
+      provenance,
+      files: [],
+      revisionConsistent: false,
+    });
+  } else {
+    const expectedCommitCount = prBefore.commits ?? pr?.commits;
+
+    // The rules come from the immutable base commit SHA this PR merges into, and the file diff comes
+    // from comparing that exact baseSha to headSha. Reading from the PR head or by mutable branch ref
+    // could let a bot loosen rules or slip an intervening revision into the evaluation.
+    const [policyYaml, compared, commitList, reviewList] = await Promise.all([
+      gh.fetchPolicyFile(owner, repoName, baseSha),
+      gh.compareCommits(owner, repoName, baseSha, headSha),
+      gh.listPullRequestCommits(owner, repoName, pullNumber, expectedCommitCount, headSha),
+      gh.listPullRequestReviews(owner, repoName, pullNumber),
+    ]);
+
+    const prAfter = await gh.getPullRequest(owner, repoName, pullNumber);
+    const afterMatches =
+      prAfter.headSha === headSha &&
+      prAfter.baseRef === baseRef &&
+      prAfter.baseSha === baseSha &&
+      (prBefore.commits === undefined ||
+        prAfter.commits === undefined ||
+        prAfter.commits === prBefore.commits);
+
+    const commitsTruncated = !commitList.countComplete || compared.commitsTruncated;
+    const compareConsistent =
+      compared.revisionMatches ||
+      (commitsTruncated && compared.baseSha === baseSha);
+    const revisionConsistent =
+      afterMatches &&
+      compareConsistent &&
+      (commitList.headMatches || !commitList.countComplete);
+
+    policy = parsePolicyYaml(policyYaml);
+    if (!revisionConsistent) {
+      const provenance = extractProvenance({
+        authorLogin,
+        authorType: pr?.user?.type,
+        prBody: pr?.body,
+      });
+      evaluation = evaluatePolicy({
+        policy,
+        provenance,
+        files: [],
+        revisionConsistent: false,
+      });
+    } else {
+      const commitsComplete = commitList.complete && !compared.commitsTruncated;
+      const provenance = extractProvenance({
+        authorLogin,
+        authorType: pr?.user?.type,
+        prBody: pr?.body,
+        commits: commitList.commits,
+        commitsComplete,
+        reviews: reviewList.reviews,
+      });
+
+      evaluation = evaluatePolicy({
+        policy,
+        provenance,
+        files: compared.files,
+        filesComplete: compared.complete,
+        commitsComplete,
+        reviewsComplete: reviewList.complete,
+        revisionConsistent: true,
+      });
+    }
+  }
   const output = formatCheckRunOutput(evaluation, policy);
 
   const checkRun = await gh.upsertCheckRun(owner, repoName, {
@@ -206,10 +300,15 @@ async function processPullRequestEvent(
     .map((l) => l.name ?? '')
     .filter(Boolean);
 
-  const labelsAdded =
-    evaluation.labels.length > 0
-      ? await gh.addAutoLabels(owner, repoName, pullNumber, evaluation.labels, existingLabels)
-      : [];
+  let labelsAdded: string[] = [];
+  if (evaluation.labels.length > 0) {
+    try {
+      labelsAdded = await gh.addAutoLabels(owner, repoName, pullNumber, evaluation.labels, existingLabels);
+    } catch (err) {
+      const status = err instanceof Error ? /HTTP (\d{3})/.exec(err.message)?.[1] : undefined;
+      console.error(`botbadge: labels not updated, ${status ? `GitHub answered ${status}` : 'no answer from GitHub'}`);
+    }
+  }
 
   return jsonResponse({
     ok: true,
@@ -325,12 +424,20 @@ export async function handleRequest(
     }
 
     if (event === 'pull_request' || event === 'pull_request_review') {
-      return processPullRequestEvent(
-        event,
-        payload as unknown as PullRequestPayload,
-        env,
-        fetchImpl,
-      );
+      try {
+        return await processPullRequestEvent(
+          event,
+          payload as unknown as PullRequestPayload,
+          env,
+          fetchImpl,
+        );
+      } catch (err) {
+        // No check is posted, so a required check keeps waiting. GitHub shows this delivery as failed and can send it again.
+        // Our privacy page says errors are logged without names, so only the status is kept.
+        const status = err instanceof Error ? /HTTP (\d{3})/.exec(err.message)?.[1] : undefined;
+        console.error(`botbadge: event not handled, ${status ? `GitHub answered ${status}` : 'no answer from GitHub'}`);
+        return jsonResponse({ ok: false, error: 'GitHub could not be reached. Send this delivery again.' }, 502);
+      }
     }
 
     return jsonResponse({ ok: true, ignored: true, event: event || 'unknown' });

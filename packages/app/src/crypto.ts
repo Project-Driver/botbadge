@@ -200,7 +200,7 @@ export async function getInstallationToken(
         Accept: 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2022-11-28',
         'Content-Type': 'application/json',
-        'User-Agent': 'botbadge-app/0.1.0',
+        'User-Agent': 'botbadge-app/0.2.0',
       },
       body: JSON.stringify(body),
     },
