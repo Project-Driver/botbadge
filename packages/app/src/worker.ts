@@ -1,7 +1,7 @@
 // Cloudflare Worker entry point for the BotBadge GitHub Marketplace Companion App.
 import { getInstallationToken, verifyWebhookSignature, type AppPermissions } from './crypto.js';
 import { CHECK_RUN_NAME, createGitHubApi } from './github.js';
-import { evaluatePolicy, formatCheckRunOutput, parsePolicyYaml } from './policy.js';
+import { DEFAULT_POLICY, evaluatePolicy, formatCheckRunOutput, parsePolicyYaml } from './policy.js';
 import { extractProvenance } from './provenance.js';
 
 export const APP_VERSION = '0.2.0';
@@ -189,33 +189,91 @@ async function processPullRequestEvent(
 
   const gh = createGitHubApi(token, { apiBase, fetchImpl, appId: env.GITHUB_APP_ID });
 
-  // The rules come from the branch this will merge into. Read from the pull request itself, a bot could loosen the rules
-  // in the same change they are meant to check.
-  const [policyYaml, changed, commitList, reviewList] = await Promise.all([
-    gh.fetchPolicyFile(owner, repoName, baseRef),
-    gh.listPullRequestFiles(owner, repoName, pullNumber),
-    gh.listPullRequestCommits(owner, repoName, pullNumber, pr?.commits),
-    gh.listPullRequestReviews(owner, repoName, pullNumber),
-  ]);
+  // Verify PR head and base consistency before and after fetching PR inputs so a concurrent push
+  // (even with the same commit count) cannot pair another revision's inputs with a Check Run on headSha.
+  const prBefore = await gh.getPullRequest(owner, repoName, pullNumber);
+  const beforeMatches =
+    prBefore.headSha === headSha &&
+    prBefore.baseRef === baseRef &&
+    (pr?.commits === undefined ||
+      prBefore.commits === undefined ||
+      prBefore.commits === pr.commits);
 
-  const policy = parsePolicyYaml(policyYaml);
-  const provenance = extractProvenance({
-    authorLogin,
-    authorType: pr?.user?.type,
-    prBody: pr?.body,
-    commits: commitList.commits,
-    commitsComplete: commitList.complete,
-    reviews: reviewList.reviews,
-  });
+  let policy = DEFAULT_POLICY;
+  let evaluation;
 
-  const evaluation = evaluatePolicy({
-    policy,
-    provenance,
-    files: changed.files,
-    filesComplete: changed.complete,
-    commitsComplete: commitList.complete,
-    reviewsComplete: reviewList.complete,
-  });
+  if (!beforeMatches) {
+    const provenance = extractProvenance({
+      authorLogin,
+      authorType: pr?.user?.type,
+      prBody: pr?.body,
+    });
+    evaluation = evaluatePolicy({
+      policy,
+      provenance,
+      files: [],
+      revisionConsistent: false,
+    });
+  } else {
+    const expectedCommitCount = prBefore.commits ?? pr?.commits;
+
+    // The rules come from the branch this will merge into. Read from the pull request itself, a bot could loosen the rules
+    // in the same change they are meant to check.
+    const [policyYaml, changed, commitList, reviewList] = await Promise.all([
+      gh.fetchPolicyFile(owner, repoName, baseRef),
+      gh.listPullRequestFiles(owner, repoName, pullNumber),
+      gh.listPullRequestCommits(owner, repoName, pullNumber, expectedCommitCount, headSha),
+      gh.listPullRequestReviews(owner, repoName, pullNumber),
+    ]);
+
+    const prAfter = await gh.getPullRequest(owner, repoName, pullNumber);
+    const afterMatches =
+      prAfter.headSha === headSha &&
+      prAfter.baseRef === baseRef &&
+      (prBefore.baseSha === undefined ||
+        prAfter.baseSha === undefined ||
+        prAfter.baseSha === prBefore.baseSha) &&
+      (prBefore.commits === undefined ||
+        prAfter.commits === undefined ||
+        prAfter.commits === prBefore.commits);
+
+    const commitsTruncated = !commitList.countComplete;
+    const revisionConsistent = afterMatches && (commitList.headMatches || commitsTruncated);
+
+    policy = parsePolicyYaml(policyYaml);
+    if (!revisionConsistent) {
+      const provenance = extractProvenance({
+        authorLogin,
+        authorType: pr?.user?.type,
+        prBody: pr?.body,
+      });
+      evaluation = evaluatePolicy({
+        policy,
+        provenance,
+        files: [],
+        revisionConsistent: false,
+      });
+    } else {
+      const provenance = extractProvenance({
+        authorLogin,
+        authorType: pr?.user?.type,
+        prBody: pr?.body,
+        commits: commitList.commits,
+        commitsComplete: commitList.complete,
+        reviews: reviewList.reviews,
+      });
+
+      evaluation = evaluatePolicy({
+        policy,
+        provenance,
+        files: changed.files,
+        filesComplete: changed.complete,
+        commitsComplete: commitList.complete,
+        reviewsComplete: reviewList.complete,
+        revisionConsistent: true,
+      });
+    }
+  }
   const output = formatCheckRunOutput(evaluation, policy);
 
   const checkRun = await gh.upsertCheckRun(owner, repoName, {

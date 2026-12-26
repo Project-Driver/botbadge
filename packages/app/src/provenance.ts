@@ -240,8 +240,11 @@ export function extractProvenance(input: ProvenanceInput): ProvenanceReport {
     if (cName && isBotLogin(cName)) {
       commitAuthorBots.push(cName);
     }
-    if (committerLogin && isBotLogin(committerLogin, commit.committerType)) {
-      commitAuthorBots.push(committerLogin);
+    if (committerLogin) {
+      commitActors.push(committerLogin);
+      if (isBotLogin(committerLogin, commit.committerType)) {
+        commitAuthorBots.push(committerLogin);
+      }
     }
   }
 
@@ -330,8 +333,9 @@ export function extractProvenance(input: ProvenanceInput): ProvenanceReport {
       const dedupKey = reviewerNorm || reviewedByVal.toLowerCase();
       if (!seenSelfReviewed.has(dedupKey)) {
         seenSelfReviewed.add(dedupKey);
+        const subject = isBotLogin(reviewedByVal) ? 'bot' : 'contributor';
         separationOfDutiesViolations.push(
-          `The commits name the same bot as author and reviewer: ${plain(reviewedByVal)}`,
+          `The commits name the same ${subject} as author and reviewer: ${plain(reviewedByVal)}`,
         );
       }
     }
@@ -344,8 +348,12 @@ export function extractProvenance(input: ProvenanceInput): ProvenanceReport {
       authorActorSet.has(approverNorm) ||
       Boolean(approverRole && authorActorSet.has(approverRole))
     ) {
+      const reviewEntry = latestReviewByUser.get(approver.toLowerCase());
+      const approverIsBot = reviewEntry ? reviewEntry.isBot : isBotLogin(approver);
       separationOfDutiesViolations.push(
-        `A bot approved its own work: ${plain(approver)}`,
+        approverIsBot
+          ? `A bot approved its own work: ${plain(approver)}`
+          : `A contributor cannot approve their own work: ${plain(approver)}`,
       );
     }
   }

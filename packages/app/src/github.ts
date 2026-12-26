@@ -32,15 +32,30 @@ export interface UpsertCheckRunParams {
   detailsUrl?: string;
 }
 
+export interface PullRequestSnapshot {
+  headSha: string;
+  baseRef: string;
+  baseSha?: string;
+  commits?: number;
+}
+
 export interface GitHubApiClient {
   fetchPolicyFile(owner: string, repo: string, ref: string): Promise<string | null>;
+  getPullRequest(owner: string, repo: string, pullNumber: number): Promise<PullRequestSnapshot>;
   listPullRequestFiles(owner: string, repo: string, pullNumber: number): Promise<{ files: PullRequestFile[]; complete: boolean }>;
   listPullRequestCommits(
     owner: string,
     repo: string,
     pullNumber: number,
     expectedCount?: number,
-  ): Promise<{ commits: CommitSummary[]; complete: boolean }>;
+    expectedHeadSha?: string,
+  ): Promise<{
+    commits: CommitSummary[];
+    complete: boolean;
+    countComplete: boolean;
+    headSha?: string;
+    headMatches: boolean;
+  }>;
   listPullRequestReviews(owner: string, repo: string, pullNumber: number): Promise<{ reviews: ReviewSummary[]; complete: boolean }>;
   upsertCheckRun(owner: string, repo: string, params: UpsertCheckRunParams): Promise<{ id: number }>;
   addAutoLabels(
@@ -112,6 +127,23 @@ export function createGitHubApi(
       return data.content;
     },
 
+    async getPullRequest(owner, repo, pullNumber) {
+      const data = await requestJson<{
+        head?: { sha?: string };
+        base?: { ref?: string; sha?: string };
+        commits?: number;
+      }>(
+        'GET',
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${pullNumber}`,
+      );
+      return {
+        headSha: typeof data?.head?.sha === 'string' ? data.head.sha : '',
+        baseRef: typeof data?.base?.ref === 'string' ? data.base.ref : '',
+        baseSha: typeof data?.base?.sha === 'string' ? data.base.sha : undefined,
+        commits: typeof data?.commits === 'number' ? data.commits : undefined,
+      };
+    },
+
     // GitHub lists at most 3,000 files for a pull request: https://docs.github.com/en/rest/pulls/pulls#list-pull-requests-files
     // `complete` is false at that limit, so the policy can stop instead of trusting a partial list.
     async listPullRequestFiles(owner, repo, pullNumber) {
@@ -140,8 +172,9 @@ export function createGitHubApi(
     // GitHub lists at most 250 commits for a pull request:
     // https://docs.github.com/en/rest/pulls/pulls#list-commits-on-a-pull-request
     // `complete` is false when the 250-commit cap is hit, pagination does not exhaust cleanly,
-    // or the fetched count does not match `pull_request.commits`, so policy evaluation fails closed.
-    async listPullRequestCommits(owner, repo, pullNumber, expectedCount) {
+    // the fetched count does not match `pull_request.commits`, or the tip commit SHA does not
+    // match `expectedHeadSha`, so policy evaluation fails closed.
+    async listPullRequestCommits(owner, repo, pullNumber, expectedCount, expectedHeadSha) {
       const MAX_PR_COMMITS = 250;
       const out: CommitSummary[] = [];
       let exhausted = false;
@@ -177,14 +210,19 @@ export function createGitHubApi(
           break;
         }
       }
+      const tipSha = out.length > 0 ? out[out.length - 1]?.sha : undefined;
+      const headMatches =
+        expectedHeadSha === undefined ||
+        (typeof tipSha === 'string' && tipSha.length > 0 && tipSha === expectedHeadSha);
       const expectedValid =
         expectedCount === undefined ||
         (typeof expectedCount === 'number' &&
           Number.isSafeInteger(expectedCount) &&
           expectedCount >= 0 &&
           out.length === expectedCount);
-      const complete = exhausted && out.length < MAX_PR_COMMITS && expectedValid;
-      return { commits: out, complete };
+      const countComplete = exhausted && out.length < MAX_PR_COMMITS && expectedValid;
+      const complete = countComplete && headMatches;
+      return { commits: out, complete, countComplete, headSha: tipSha, headMatches };
     },
 
     // GitHub returns reviews oldest-first (including COMMENTED reviews), so truncating can miss later

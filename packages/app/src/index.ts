@@ -50,6 +50,7 @@ export {
   isManagedBotBadgeLabel,
   type GitHubApiClient,
   type GitHubApiOptions,
+  type PullRequestSnapshot,
   type UpsertCheckRunParams,
 } from './github.js';
 
