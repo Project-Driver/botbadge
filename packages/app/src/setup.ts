@@ -172,3 +172,20 @@ export function renderSupportHtml(contactEmail: string): string {
 <p><strong>The check never appears.</strong> GitHub may have failed to deliver the message. Push again, or close and reopen the pull request.</p>`,
   );
 }
+
+export function renderInstalledHtml(homepageUrl: string, setupAction: string | null): string {
+  const updated = setupAction === 'update';
+  return page(
+    updated ? 'BotBadge settings saved' : 'BotBadge is installed',
+    `<h1>${updated ? 'Your BotBadge settings are saved' : 'BotBadge is installed'}</h1>
+<p>From the next pull request on, BotBadge adds one check that shows which bot made it, which job it was doing, and whether it followed your rules.</p>
+<h2>Next steps</h2>
+<ol>
+<li>Give each AI agent its own bot identity on your computer: <code>npx botbadge setup</code>.</li>
+<li>Optional: add <code>.github/botbadge.yml</code> to set rules, such as which files bots may change.</li>
+<li>Optional: make the BotBadge check required in your branch rules.</li>
+</ol>
+<p><a class="btn" href="${escapeHtml(homepageUrl)}">Read the guide</a></p>
+<div class="box">To change which repositories BotBadge watches, open GitHub, Settings, Applications, then Configure next to BotBadge.</div>`,
+  );
+}

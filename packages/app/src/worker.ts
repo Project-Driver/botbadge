@@ -10,6 +10,7 @@ import {
   escapeHtml,
   page,
   readStoredApp,
+  renderInstalledHtml,
   renderPrivacyHtml,
   renderSupportHtml,
   tokenMatches,
@@ -119,7 +120,7 @@ export function buildAppManifest(
       active: true,
     },
     redirect_url: `${origin}/setup/callback`,
-    setup_url: HOMEPAGE_URL,
+    setup_url: `${origin}/installed`,
     public: options.public ?? false,
     default_permissions: { ...COMPANION_PERMISSIONS },
     default_events: ['pull_request', 'pull_request_review'],
@@ -406,6 +407,10 @@ export async function handleRequest(
 
   if (method === 'GET' && url.pathname === PRIVACY_PATH) {
     return htmlResponse(renderPrivacyHtml(CONTACT_EMAIL));
+  }
+
+  if (method === 'GET' && url.pathname === '/installed') {
+    return htmlResponse(renderInstalledHtml(HOMEPAGE_URL, url.searchParams.get('setup_action')));
   }
 
   if (method === 'GET' && url.pathname === SUPPORT_PATH) {
