@@ -17,6 +17,7 @@ export {
   extractProvenance,
   isBotLogin,
   normalizeActor,
+  parseAllTrailers,
   parseTrailers,
   stripBotSuffix,
   type CommitSummary,
@@ -25,6 +26,7 @@ export {
   type ProvenanceReport,
   type ReviewSummary,
   type TrailerKey,
+  type TrailerListMap,
   type TrailerMap,
 } from './provenance.js';
 
@@ -46,8 +48,11 @@ export {
   CHECK_RUN_NAME,
   createGitHubApi,
   isManagedBotBadgeLabel,
+  isValidRevisionSha,
+  type CompareCommitsResult,
   type GitHubApiClient,
   type GitHubApiOptions,
+  type PullRequestSnapshot,
   type UpsertCheckRunParams,
 } from './github.js';
 

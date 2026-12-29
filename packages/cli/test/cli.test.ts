@@ -549,6 +549,185 @@ test('reviewed-by trailers, separation-of-duties verify, and audit summary', asy
     assert.ok(selfCheck.issues.some(i => /Requested-by/.test(i)));
     assert.ok(selfCheck.issues.some(i => /Requester-kind/.test(i)));
 
+    // Same-role conflict even with a different bot slug or forged Bot-Role trailer
+    const roleEnv = botEnvironment('helper', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env-r-')), {}, {
+      engine: 'codex',
+      requestedBy: 'omar',
+      requesterKind: 'human',
+      reviewedBy: 'other-software-engineer[bot]',
+      reviewVerdict: 'approved',
+    });
+    assert.equal(git(['commit', '--allow-empty', '-q', '-m', 'forged role check'], roleEnv).status, 0);
+    const roleCheck = verifyCommit('HEAD', repo, true);
+    assert.equal(roleCheck.ok, false);
+    assert.ok(roleCheck.issues.some(i => /Separation-of-duties/.test(i)));
+
+    // Duplicate Agent trailers: first matches Reviewed-by, second tries to overwrite it
+    const humanGitEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'alice',
+      GIT_AUTHOR_EMAIL: 'alice@example.com',
+      GIT_COMMITTER_NAME: 'alice',
+      GIT_COMMITTER_EMAIL: 'alice@example.com',
+    };
+    assert.equal(
+      git(
+        [
+          'commit',
+          '--allow-empty',
+          '-q',
+          '-m',
+          [
+            'dup agent trailers',
+            '',
+            'Bot-Role: helper',
+            'Ran-on: mammoth',
+            'Engine: codex',
+            'Agent: relay-code-reviewer',
+            'Agent: other-agent',
+            'Requested-by: omar',
+            'Requester-kind: human',
+            'Reviewed-by: relay-code-reviewer[bot]',
+          ].join('\n'),
+        ],
+        humanGitEnv,
+      ).status,
+      0,
+    );
+    const dupAgentCheck = verifyCommit('HEAD', repo, true);
+    assert.equal(dupAgentCheck.ok, false);
+    assert.deepEqual(dupAgentCheck.allTrailers?.['Agent'], ['relay-code-reviewer', 'other-agent']);
+    assert.ok(dupAgentCheck.issues.some(i => /Separation-of-duties/.test(i)));
+
+    // Duplicate Bot-Role trailers: first matches Reviewed-by role, second tries to overwrite it
+    assert.equal(
+      git(
+        [
+          'commit',
+          '--allow-empty',
+          '-q',
+          '-m',
+          [
+            'dup role trailers',
+            '',
+            'Bot-Role: code-reviewer',
+            'Bot-Role: helper',
+            'Ran-on: mammoth',
+            'Engine: codex',
+            'Requested-by: omar',
+            'Requester-kind: human',
+            'Reviewed-by: acme-code-reviewer[bot]',
+          ].join('\n'),
+        ],
+        humanGitEnv,
+      ).status,
+      0,
+    );
+    const dupRoleCheck = verifyCommit('HEAD', repo, true);
+    assert.equal(dupRoleCheck.ok, false);
+    assert.deepEqual(dupRoleCheck.allTrailers?.['Bot-Role'], ['code-reviewer', 'helper']);
+    assert.ok(dupRoleCheck.issues.some(i => /Separation-of-duties/.test(i)));
+
+    // Duplicate Co-authored-by and Reviewed-by trailers preserve all actors
+    assert.equal(
+      git(
+        [
+          'commit',
+          '--allow-empty',
+          '-q',
+          '-m',
+          [
+            'dup co-author and reviewed-by',
+            '',
+            'Bot-Role: software-engineer',
+            'Ran-on: mammoth',
+            'Engine: codex',
+            'Requested-by: omar',
+            'Requester-kind: human',
+            'Co-authored-by: Reviewer Bot <99+relay-code-reviewer[bot]@users.noreply.github.com>',
+            'Co-authored-by: Helper Bot <100+helper-bot[bot]@users.noreply.github.com>',
+            'Reviewed-by: relay-code-reviewer[bot]',
+            'Reviewed-by: independent-reviewer[bot]',
+          ].join('\n'),
+        ],
+        humanGitEnv,
+      ).status,
+      0,
+    );
+    const dupCoAuthorCheck = verifyCommit('HEAD', repo, true);
+    assert.equal(dupCoAuthorCheck.ok, false);
+    assert.equal(dupCoAuthorCheck.allTrailers?.['Co-authored-by']?.length, 2);
+    assert.equal(dupCoAuthorCheck.allTrailers?.['Reviewed-by']?.length, 2);
+    assert.ok(dupCoAuthorCheck.issues.some(i => /Separation-of-duties/.test(i)));
+
+    // Human committer differing from bot author cannot pass Reviewed-by separation of duties;
+    // verifyCommit reports local Git attribution explicitly (not GitHub-authenticated identity).
+    const humanCommitterEnv = {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'relay-software-engineer[bot]',
+      GIT_AUTHOR_EMAIL: '456+relay-software-engineer[bot]@users.noreply.github.com',
+      GIT_COMMITTER_NAME: 'Alice Smith',
+      GIT_COMMITTER_EMAIL: '789+alice@users.noreply.github.com',
+    };
+    assert.equal(
+      git(
+        [
+          'commit',
+          '--allow-empty',
+          '-q',
+          '-m',
+          [
+            'human committer self-review',
+            '',
+            'Bot-Role: software-engineer',
+            'Ran-on: mammoth',
+            'Engine: codex',
+            'Requested-by: omar',
+            'Requester-kind: human',
+            'Reviewed-by: @alice',
+            'Review-verdict: approved',
+          ].join('\n'),
+        ],
+        humanCommitterEnv,
+      ).status,
+      0,
+    );
+    const humanCommitterCheck = verifyCommit('HEAD', repo, true);
+    assert.equal(humanCommitterCheck.ok, false);
+    assert.equal(humanCommitterCheck.committer, 'Alice Smith');
+    assert.equal(humanCommitterCheck.attribution, 'local-git');
+    assert.ok(
+      humanCommitterCheck.issues.some(i => /Separation-of-duties.*local Git attribution.*@alice/.test(i)),
+    );
+
+    // Same bot author + human committer passes when reviewed by an independent reviewer.
+    assert.equal(
+      git(
+        [
+          'commit',
+          '--allow-empty',
+          '-q',
+          '-m',
+          [
+            'human committer independent review',
+            '',
+            'Bot-Role: software-engineer',
+            'Ran-on: mammoth',
+            'Engine: codex',
+            'Requested-by: omar',
+            'Requester-kind: human',
+            'Reviewed-by: omar',
+            'Review-verdict: approved',
+          ].join('\n'),
+        ],
+        humanCommitterEnv,
+      ).status,
+      0,
+    );
+    const independentCommitterCheck = verifyCommit('HEAD', repo, true);
+    assert.equal(independentCommitterCheck.ok, true);
+    assert.equal(independentCommitterCheck.attribution, 'local-git');
+
     const summary = summarizeAudit([
       { time: new Date().toISOString(), role: 'software-engineer', repo: 'pd/relay', command: 'git push', folder: dir, result: 'ok', seconds: 2, engine: 'antigravity', model: 'gemini', requesterKind: 'human', tier: 'sub' },
       { time: new Date().toISOString(), role: 'code-reviewer', repo: 'pd/relay', command: 'gh pr review', folder: dir, result: 'refused: paused', seconds: 0, engine: 'muse', model: 'muse-wonder', requesterKind: 'system', tier: 'free' },
