@@ -9,9 +9,9 @@ Copy each part into the listing form. The app owner creates the app, accepts the
 | Category | Code review |
 | Plan | Free, one plan, any account |
 | Homepage | https://project-driver.com/botbadge/ |
-| Documentation | https://github.com/Project-Driver/botbadge#readme |
-| Privacy policy | https://github.com/Project-Driver/botbadge/blob/main/PRIVACY.md |
-| Support | https://github.com/Project-Driver/botbadge/blob/main/SUPPORT.md |
+| Documentation | https://project-driver.com/botbadge/ |
+| Privacy policy | <app address>/privacy (served by the app) |
+| Support | <app address>/support (served by the app) |
 | Logo | `docs/listing/logo-400.png`, on background `#1E4FA3` |
 | Feature card | `docs/listing/feature-card-965x482.png`, white text |
 

@@ -4,6 +4,8 @@
 #   wrangler secret put GITHUB_APP_ID
 #   wrangler secret put GITHUB_PRIVATE_KEY_PEM
 #   wrangler secret put GITHUB_WEBHOOK_SECRET
+# Or skip those three: set SETUP_TOKEN, bind BOTBADGE_KV, deploy, then open
+#   <app address>/setup?token=<SETUP_TOKEN>  and press Create on GitHub.
 
 name = "botbadge-app"
 main = "src/worker.ts"
