@@ -10,7 +10,7 @@ BotBadge replaces shared personal tokens and anonymous commits with real, least-
 
 Learn more at [project-driver.com/botbadge](https://project-driver.com/botbadge/) | Built by [Project Driver](https://project-driver.com/)
 
-![BotBadge Overview](docs/media/still-overview-light.png)
+![BotBadge pull request check](docs/listing/report-pass.png)
 
 ---
 
@@ -24,8 +24,6 @@ BotBadge enforces four properties by default:
 2. **Fence it:** Installation tokens expire in 60 minutes, are pinned to a single `repository_id`, and are locked to fixed least-privilege role permissions in code. If token minting fails or repo config contains embedded credentials, BotBadge **fails closed** and never falls back to your personal `gh`, SSH, or git credentials.
 3. **Track it:** A `prepare-commit-msg` hook (which runs even with `--no-verify` while chaining your existing repo hooks) stamps structured provenance trailers (`Bot-Role`, `Ran-on`, `Engine`, `Model`, `Agent`, `Lane`, `Requested-by`, `Requester-kind`, `Task`, `Tier`, `Reviewed-by`, `Review-verdict`) on every commit and writes a local `0600` audit trail to `~/.botbadge/log.jsonl`.
 4. **Stop it:** `botbadge pause <role|all>` immediately halts new token issuance for one bot or all bots without touching your personal GitHub credentials.
-
-![BotBadge Pull Request Provenance and Separation of Duties](docs/media/still-github-app-pr.png)
 
 ---
 
@@ -99,8 +97,6 @@ node packages/cli/dist/index.js run software-engineer \
 ```
 
 Every bot commit is authored by `<slug>[bot]` and stamped with clean provenance trailers:
-
-![BotBadge Signed Commit and Provenance Trailers](docs/media/still-commit.png)
 
 ### 4. Verify commits, inspect logs, and pause bots
 

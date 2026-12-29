@@ -65,7 +65,7 @@ test('setup passes the role name and role access to the stub and stores result',
   const dir = temp();
   try {
     const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, []));
-    assert.equal(await main(['setup', '--roles', 'software-engineer', '--product', 'relay', '--org', 'pd', '--machine', 'build-server'], client(store), async input => {
+    assert.equal(await main(['setup', '--roles', 'software-engineer', '--product', 'relay', '--org', 'pd', '--machine', 'Build-Server'], client(store), async input => {
       assert.deepEqual(input, { owner: 'pd', org: 'pd', name: registration.name, description: 'Software Engineer: writes code, pushes branches and opens pull requests', permissions: engineerAccess });
       return registration.manifest;
     }), 0);
@@ -95,7 +95,7 @@ test('store re-checks names and slugs, and ignores extra permission fields from 
   const dir = temp(); const calls: unknown[][] = [];
   try {
     const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, calls));
-    for (const [name, slug] of [['pd-codex-build-server-bot', 'pd-codex-build-server-bot'], ['Relay Review Bot', 'relay-review-bot'], ['Relay Code Reviewer', 'relay-software-engineer']]) {
+    for (const [name, slug] of [['acme-codex-build-bot', 'acme-codex-build-bot'], ['Relay Review Bot', 'relay-review-bot'], ['Relay Code Reviewer', 'relay-software-engineer']]) {
       await assert.rejects(store.handle({ ...registration, agent: 'code-reviewer', name, manifest: { ...registration.manifest, slug } }), /capitalize|bot|slug/);
     }
     await store.handle({ ...registration, agent: 'code-reviewer', name: 'Relay Code Reviewer', manifest: { ...registration.manifest, slug: 'relay-code-reviewer' }, permissions: { contents: 'write', administration: 'write' } } as never);

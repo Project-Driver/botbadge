@@ -543,8 +543,8 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
     installation: { id: 888 },
     repository: {
       id: 3001,
-      name: 'relay',
-      owner: { login: 'Project-Driver' },
+      name: 'web',
+      owner: { login: 'acme' },
     },
     pull_request: {
       number: 101,
@@ -642,7 +642,7 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
 
 // ---------- ways a bot could try to get past the check ----------
 function bot(over: Partial<Parameters<typeof extractProvenance>[0]> = {}) {
-  return extractProvenance({ authorLogin: 'acme-software-engineer[bot]', authorType: 'Bot', prBody: '', commits: [{ message: 'fix: x\n\nEngine: codex' }], reviews: [], ...over });
+  return extractProvenance({ authorLogin: 'relay-software-engineer[bot]', authorType: 'Bot', prBody: '', commits: [{ message: 'fix: x\n\nEngine: codex' }], reviews: [], ...over });
 }
 const protectedPolicy = parsePolicyYaml('protected_paths:\n  - .github/**\n');
 
@@ -707,9 +707,9 @@ test('GitHub being down posts no check and asks for the delivery again', async (
 });
 
 test('forged Bot-Role trailer and commit-bot role conflicts cannot bypass separation of duties', () => {
-  // 1. PR opened by acme-software-engineer[bot] with forged Bot-Role: helper trailer, approved by another *-software-engineer[bot].
+  // 1. PR opened by relay-software-engineer[bot] with forged Bot-Role: helper trailer, approved by another *-software-engineer[bot].
   const forgedRole = extractProvenance({
-    authorLogin: 'acme-software-engineer[bot]',
+    authorLogin: 'relay-software-engineer[bot]',
     authorType: 'Bot',
     commits: [{ message: 'feat: sneaky\n\nBot-Role: helper\nEngine: codex' }],
     reviews: [{ userLogin: 'other-software-engineer[bot]', userType: 'Bot', state: 'APPROVED' }],
@@ -717,14 +717,14 @@ test('forged Bot-Role trailer and commit-bot role conflicts cannot bypass separa
   assert.equal(forgedRole.separationOfDutiesViolations.length, 1);
   assert.match(forgedRole.separationOfDutiesViolations[0], /other-software-engineer\[bot\]/);
 
-  // 2. Human-opened PR containing commits by acme-software-engineer[bot] with no Bot-Role trailer, approved by another *-software-engineer[bot].
+  // 2. Human-opened PR containing commits by relay-software-engineer[bot] with no Bot-Role trailer, approved by another *-software-engineer[bot].
   const commitBotConflict = extractProvenance({
     authorLogin: 'alice',
     authorType: 'User',
     commits: [
       {
         message: 'feat: bot commit without trailer',
-        authorLogin: 'acme-software-engineer[bot]',
+        authorLogin: 'relay-software-engineer[bot]',
         authorType: 'Bot',
       },
     ],
@@ -747,7 +747,7 @@ test('forged Bot-Role trailer and commit-bot role conflicts cannot bypass separa
 
   // 4. Independent code-reviewer bot approving a software-engineer PR with forged trailer still passes role separation.
   const independent = extractProvenance({
-    authorLogin: 'acme-software-engineer[bot]',
+    authorLogin: 'relay-software-engineer[bot]',
     authorType: 'Bot',
     commits: [{ message: 'feat: ok\n\nBot-Role: helper\nEngine: codex' }],
     reviews: [{ userLogin: 'acme-code-reviewer[bot]', userType: 'Bot', state: 'APPROVED' }],
@@ -985,7 +985,7 @@ test('end-to-end pull_request_review dismissed flips check run from success back
     pull_request: {
       number: 5,
       body: '',
-      user: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+      user: { login: 'relay-software-engineer[bot]', type: 'Bot' },
       head: { sha: 'sha5' },
       base: { ref: 'main' },
       labels: [],
@@ -1376,7 +1376,7 @@ test('duplicate Agent, Bot-Role, Co-authored-by, and Reviewed-by trailers preser
         message: 'feat: committed by bot',
         authorLogin: 'bob',
         authorType: 'User',
-        committerLogin: 'acme-software-engineer[bot]',
+        committerLogin: 'relay-software-engineer[bot]',
         committerType: 'Bot',
       },
     ],
@@ -1548,7 +1548,7 @@ test('concurrent PR push with the same commit count fails closed and never issue
           JSON.stringify([
             {
               sha: commitSha,
-              author: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+              author: { login: 'relay-software-engineer[bot]', type: 'Bot' },
               commit: { message: 'docs: readme\n\nBot-Role: software-engineer\nEngine: codex' },
             },
           ]),
@@ -1580,7 +1580,7 @@ test('concurrent PR push with the same commit count fails closed and never issue
         number: 12,
         body: 'Requested-by: @alex\nRequester-kind: human',
         commits: 1,
-        user: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+        user: { login: 'relay-software-engineer[bot]', type: 'Bot' },
         head: { sha: 'sha-v1' },
         base: { ref: 'main' },
         labels: [],
@@ -1615,13 +1615,13 @@ test('concurrent PR push with the same commit count fails closed and never issue
 test('human committer who differs from author on an agent PR is blocked from self-approving', () => {
   // Agent PR authored by bot, committed by human alice, who then attempts to approve.
   const humanCommitterSelfApprove = extractProvenance({
-    authorLogin: 'acme-software-engineer[bot]',
+    authorLogin: 'relay-software-engineer[bot]',
     authorType: 'Bot',
     prBody: 'Requested-by: @alex\nRequester-kind: human',
     commits: [
       {
         message: 'feat: migration\n\nBot-Role: software-engineer\nEngine: codex',
-        authorLogin: 'acme-software-engineer[bot]',
+        authorLogin: 'relay-software-engineer[bot]',
         authorType: 'Bot',
         committerLogin: 'alice',
         committerType: 'User',
@@ -1650,12 +1650,12 @@ test('human committer who differs from author on an agent PR is blocked from sel
 
   // Independent human reviewer (alex) can still approve when alice committed.
   const independentApprove = extractProvenance({
-    authorLogin: 'acme-software-engineer[bot]',
+    authorLogin: 'relay-software-engineer[bot]',
     authorType: 'Bot',
     commits: [
       {
         message: 'feat: migration\n\nBot-Role: software-engineer\nEngine: codex',
-        authorLogin: 'acme-software-engineer[bot]',
+        authorLogin: 'relay-software-engineer[bot]',
         authorType: 'Bot',
         committerLogin: 'alice',
         committerType: 'User',
@@ -1960,7 +1960,7 @@ test('revision-bound policy and compare file inputs enforce exact baseSha/headSh
           JSON.stringify([
             {
               sha: 'head-sha-22',
-              author: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+              author: { login: 'relay-software-engineer[bot]', type: 'Bot' },
               commit: { message: 'docs: update\n\nBot-Role: software-engineer\nEngine: codex' },
             },
           ]),
@@ -1991,7 +1991,7 @@ test('revision-bound policy and compare file inputs enforce exact baseSha/headSh
         number: 22,
         body: 'Requested-by: @alex\nRequester-kind: human',
         commits: 1,
-        user: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+        user: { login: 'relay-software-engineer[bot]', type: 'Bot' },
         head: { sha: 'head-sha-22' },
         base: {
           ref: 'main',
