@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 // BotBadge: give each AI job its own named GitHub bot. Two commands matter: setup and run.
+import { createPrivateKey, type KeyObject } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { localStore, type StoreClient } from './client.js';
 import { generateBadge } from './badge.js';
 import { formatDoctorReport, runDoctor } from './doctor.js';
-import { appName, normalize, role, ROLES } from './naming.js';
+import { appJwt, github, type GitHubAppInfo } from './github.js';
+import { appName, checkName, normalize, role, ROLES, slugFor } from './naming.js';
 import { runManifestFlow } from './manifest.js';
 import { locations } from './paths.js';
 import { fetchReport, formatCards } from './report.js';
@@ -64,8 +66,85 @@ function productName() {
   if (!value) throw new Error('Name the product the bots work on with --product (e.g. --product Relay), BOTBADGE_PRODUCT or ~/.botbadge/config.json');
   return value;
 }
+const MAX_KEY_BYTES = 64 * 1024;
+const FORBIDDEN_PERMISSIONS = ['workflows', 'administration'] as const;
+
+function readRsaPrivateKey(keyPath: string): string {
+  let stat;
+  try {
+    stat = statSync(keyPath);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    throw new Error(code === 'ENOENT' ? `Private key file not found: ${keyPath}` : `Cannot read private key file "${keyPath}" (${code ?? 'stat failed'})`);
+  }
+  if (!stat.isFile()) throw new Error(`Private key path "${keyPath}" must be a regular file`);
+  if (stat.size === 0) throw new Error(`Private key file "${keyPath}" is empty`);
+  if (stat.size > MAX_KEY_BYTES) throw new Error(`Private key file "${keyPath}" is too large (max 64 KB)`);
+  const raw = readFileSync(keyPath);
+  if (raw.length === 0) throw new Error(`Private key file "${keyPath}" is empty`);
+  if (raw.length > MAX_KEY_BYTES) throw new Error(`Private key file "${keyPath}" is too large (max 64 KB)`);
+  const pem = raw.toString('utf8');
+  let parsed: KeyObject;
+  try {
+    parsed = createPrivateKey(pem);
+  } catch {
+    throw new Error(`Invalid private key in "${keyPath}": expected an unencrypted PEM-encoded RSA private key`);
+  }
+  if (parsed.asymmetricKeyType !== 'rsa') {
+    throw new Error(`Unsupported private key type "${parsed.asymmetricKeyType ?? 'unknown'}" in "${keyPath}": GitHub Apps require an RSA private key`);
+  }
+  return pem;
+}
+
+function validateImportedApp(roleKey: string, appId: number, app: GitHubAppInfo): { name: string; slug: string; clientId: string } {
+  if (!app || typeof app !== 'object' || Array.isArray(app)) {
+    throw new Error('GitHub returned an invalid app metadata response');
+  }
+  if (app.id !== appId) {
+    throw new Error(`GitHub app id (${String(app.id)}) does not match --app-id ${appId}`);
+  }
+  if (typeof app.name !== 'string' || !app.name.trim()) {
+    throw new Error('GitHub app metadata is missing a valid name');
+  }
+  checkName(app.name);
+  const expectedSlug = slugFor(app.name);
+  if (typeof app.slug !== 'string' || app.slug !== expectedSlug) {
+    throw new Error(`GitHub app slug "${String(app.slug)}" does not match expected slug "${expectedSlug}" for "${app.name}"`);
+  }
+  if (typeof app.client_id !== 'string' || !app.client_id.trim()) {
+    throw new Error('GitHub app metadata is missing client_id');
+  }
+  if (!app.permissions || typeof app.permissions !== 'object' || Array.isArray(app.permissions)) {
+    throw new Error(`GitHub app "${app.name}" is missing permissions; cannot verify least-privilege bounds for ${roleKey}`);
+  }
+  const perms = app.permissions as Record<string, unknown>;
+  const required = role(roleKey).permissions;
+  const issues: string[] = [];
+  for (const [perm, level] of Object.entries(required)) {
+    const actual = Object.hasOwn(perms, perm) ? perms[perm] : undefined;
+    if (actual !== level) {
+      if (roleKey === 'code-reviewer' && perm === 'contents' && actual === 'write') {
+        issues.push('contents is "write" (code-reviewer must have contents: "read" and cannot push)');
+      } else {
+        issues.push(`${perm} must be "${level}" (got ${typeof actual === 'string' ? `"${actual}"` : 'none'})`);
+      }
+    }
+  }
+  for (const forbidden of FORBIDDEN_PERMISSIONS) {
+    const actual = Object.hasOwn(perms, forbidden) ? perms[forbidden] : undefined;
+    if (actual === 'write' || actual === 'admin') {
+      issues.push(`${forbidden}: "${actual}" is forbidden for BotBadge bots`);
+    }
+  }
+  if (issues.length > 0) {
+    throw new Error(`GitHub app "${app.name}" permissions do not match role ${roleKey}: ${issues.join('; ')}`);
+  }
+  return { name: app.name, slug: app.slug, clientId: app.client_id.trim() };
+}
+
 const USAGE = [
   'Usage: botbadge setup [--product P] [--org ORG] [--roles r1,r2] [--name "Display Name"] [--machine M]',
+  '       botbadge import <role> --app-id <N> --key <file.pem> [--machine M] [--delete-key]',
   '       botbadge run <role> [--repo owner/name] [--engine NAME] [--model NAME] [--agent NAME]',
   '                    [--lane NAME] [--requested-by WHO] [--requester-kind human|team|system|agent]',
   '                    [--task REF] [--tier local|free|sub|paid] [--reviewed-by WHO]',
@@ -83,8 +162,57 @@ const USAGE = [
   ...Object.entries(ROLES).map(([key, r]) => `  ${key.padEnd(18)} "<Product> ${r.title}": ${r.does}`),
 ].join('\n');
 
-export async function main(args: string[], ask: StoreClient = localStore, manifestFlow = runManifestFlow): Promise<number> {
+export async function main(
+  args: string[],
+  ask: StoreClient = localStore,
+  manifestFlow = runManifestFlow,
+  appInfo: (jwt: string) => Promise<GitHubAppInfo> = github.app,
+  unlinkKey: (filePath: string) => void = unlinkSync,
+): Promise<number> {
   const [command, ...rest] = args;
+  if (command === 'import') {
+    if (!rest.length || rest[0].startsWith('--')) {
+      throw new Error('Usage: botbadge import <role> --app-id <N> --key <file.pem> [--machine M] [--delete-key]');
+    }
+    const roleKey = rest[0];
+    role(roleKey);
+    const { values: opts, flags } = options(rest.slice(1), ['--app-id', '--key', '--machine'], ['--delete-key']);
+    const rawAppId = opts['--app-id'];
+    if (!rawAppId || !/^[1-9]\d*$/.test(rawAppId)) throw new Error('--app-id must be a positive integer');
+    const appId = Number(rawAppId);
+    if (!Number.isSafeInteger(appId) || String(appId) !== rawAppId) throw new Error('--app-id must be a positive safe integer');
+    const keyPath = opts['--key'];
+    if (!keyPath) throw new Error('Pass the GitHub App private key file with --key <file.pem>');
+    const machine = normalize(opts['--machine'] ?? os.hostname().split('.')[0]);
+    if (!machine) throw new Error('Invalid --machine value');
+    const existing = new Map((await ask<{ agent: string; name: string }[]>({ type: 'roles' })).map(r => [r.agent, r.name]));
+    const had = existing.get(roleKey);
+    if (had !== undefined) {
+      throw new Error(`${roleKey} is already set up as "${had}". Run botbadge remove ${roleKey} first.`);
+    }
+    const pem = readRsaPrivateKey(keyPath);
+    const jwt = appJwt(appId, pem, Date.now());
+    const verified = validateImportedApp(roleKey, appId, await appInfo(jwt));
+    const saved = await ask<AgentInfo>({
+      type: 'add',
+      agent: roleKey,
+      machine,
+      name: verified.name,
+      manifest: { appId, slug: verified.slug, clientId: verified.clientId, pem },
+    });
+    printAgent(saved);
+    if (flags.has('--delete-key')) {
+      try {
+        unlinkKey(keyPath);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        console.error(`Warning: ${saved.name} is saved in BotBadge's vault, but "${keyPath}" could not be deleted (${detail}). Delete it manually.`);
+      }
+    } else {
+      console.log(`Saved in BotBadge's vault. Delete the plaintext key file "${keyPath}" now that it is encrypted in BotBadge.`);
+    }
+    return 0;
+  }
   if (command === 'setup') {
     const { values: opts } = options(rest, ['--product', '--machine', '--org', '--roles', '--name']);
     const roles = (opts['--roles'] ?? Object.keys(ROLES).join(',')).split(',').map(r => r.trim()).filter(Boolean);
