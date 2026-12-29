@@ -1,8 +1,16 @@
 import { sign } from 'node:crypto';
 
 export type Permissions = Record<string, 'read' | 'write'>;
+export interface GitHubAppInfo {
+  id: number;
+  slug: string;
+  name: string;
+  client_id: string;
+  permissions?: Record<string, string>;
+}
 export interface InstallationToken { token: string; expires_at: string }
 export interface GitHubClient {
+  app(jwt: string): Promise<GitHubAppInfo>;
   installations(jwt: string): Promise<number[]>;
   installation(repo: string, jwt: string): Promise<number>;
   repositoryId(repo: string, jwt: string, installation: number): Promise<number>;
@@ -24,6 +32,7 @@ async function request<T>(endpoint: string, token: string, body?: object): Promi
   return await response.json() as T;
 }
 export const github: GitHubClient = {
+  async app(jwt) { return request<GitHubAppInfo>('/app', jwt); },
   async installations(jwt) {
     const ids: number[] = [];
     for (let page = 1; ; page++) {

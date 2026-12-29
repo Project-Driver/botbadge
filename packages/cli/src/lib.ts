@@ -7,3 +7,4 @@ export { generateBadge } from './badge.js';
 export { runDoctor, formatDoctorReport } from './doctor.js';
 export { fetchReport, formatCards } from './report.js';
 export { main } from './index.js';
+export type { GitHubAppInfo } from './github.js';
