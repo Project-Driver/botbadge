@@ -121,7 +121,7 @@ test('org manifest flow happy path verifies permissions, CSRF state, and never l
 
 test('personal account flow uses /settings/apps/new', () => {
   const input = {
-    owner: 'omar',
+    owner: 'alex',
     name: 'Relay Code Reviewer',
     description: 'Reviews PRs',
     permissions: { contents: 'read' as const, pull_requests: 'write' as const },
@@ -132,7 +132,7 @@ test('personal account flow uses /settings/apps/new', () => {
   );
   const manifest = buildManifest(input, 'http://127.0.0.1:9999/callback', 'https://github.com');
   assert.equal(manifest.public, false);
-  assert.equal(manifest.url, 'https://github.com/omar');
+  assert.equal(manifest.url, 'https://github.com/alex');
 });
 
 test('invalid or missing state returns 400 and never calls conversion endpoint', async () => {
