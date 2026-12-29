@@ -20,7 +20,7 @@ importers:
   packages/cli:
     dependencies:
       '@botbadge/onboard':
-        specifier: workspace:*
+        specifier: workspace:^
         version: link:../onboard
     devDependencies:
       '@types/node':

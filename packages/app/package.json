@@ -1,8 +1,7 @@
 {
   "name": "@botbadge/app",
   "version": "0.2.0",
-  "private": true,
-  "description": "Hosted, free, MIT-licensed BotBadge GitHub Marketplace Companion App for Cloudflare Workers (zero runtime deps).",
+  "description": "BotBadge companion GitHub App for Cloudflare Workers: checks pull request provenance, blocks self-review, flags protected files and adds labels. Zero runtime dependencies.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -27,5 +26,34 @@
   "devDependencies": {
     "@types/node": "^20.19.0",
     "typescript": "^5.9.0"
+  },
+  "files": [
+    "dist/*.js",
+    "dist/*.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "author": "Project Driver LLC (https://project-driver.com)",
+  "homepage": "https://project-driver.com/botbadge/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Project-Driver/botbadge.git",
+    "directory": "packages/app"
+  },
+  "bugs": {
+    "email": "operations@project-driver.com"
+  },
+  "keywords": [
+    "github-app",
+    "ai-agents",
+    "bot-identity",
+    "provenance",
+    "codex",
+    "claude-code",
+    "cursor",
+    "least-privilege"
+  ],
+  "publishConfig": {
+    "access": "public"
   }
 }
