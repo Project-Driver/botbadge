@@ -16,6 +16,7 @@ import {
   formatCheckRunOutput,
   getInstallationToken,
   handleRequest,
+  resolveAppConfig,
   isManagedBotBadgeLabel,
   matchGlob,
   mintAppJwt,
@@ -61,7 +62,7 @@ test('verifyWebhookSignature validates HMAC-SHA256 in constant time and rejects 
   assert.equal(timingSafeEqualBytes(new Uint8Array([1, 2]), new Uint8Array([1, 2, 3])), false);
 });
 
-test('mintAppJwt signs valid RS256 JWT with PKCS#8 PEM and rejects PKCS#1 or invalid PEM', async () => {
+test('mintAppJwt signs valid RS256 JWT with PKCS#8 or GitHub PKCS#1 PEM and rejects invalid PEM', async () => {
   const { pkcs8Pem, pkcs1Pem, publicKeyPem } = makeEphemeralRsaKeys();
   const nowSec = 1_760_000_000;
   const jwt = await mintAppJwt(123456, pkcs8Pem, nowSec);
@@ -79,8 +80,13 @@ test('mintAppJwt signs valid RS256 JWT with PKCS#8 PEM and rejects PKCS#1 or inv
   const ok = verifier.verify(publicKeyPem, Buffer.from(parts[2], 'base64url'));
   assert.equal(ok, true);
 
-  await assert.rejects(() => mintAppJwt(123456, pkcs1Pem, nowSec), /Unsupported PKCS#1/);
-  await assert.rejects(() => mintAppJwt(123456, 'not-a-pem', nowSec), /Invalid PKCS#8/);
+  // GitHub hands out PKCS#1 keys; they are wrapped to PKCS#8 and must sign the same way.
+  const jwt1 = await mintAppJwt(123456, pkcs1Pem, nowSec);
+  const p1 = jwt1.split('.');
+  const verifier1 = createVerify('RSA-SHA256');
+  verifier1.update(`${p1[0]}.${p1[1]}`);
+  assert.equal(verifier1.verify(publicKeyPem, Buffer.from(p1[2], 'base64url')), true);
+  await assert.rejects(() => mintAppJwt(123456, 'not-a-pem', nowSec), /Invalid private key PEM/);
   await assert.rejects(() => mintAppJwt('', pkcs8Pem, nowSec), /App ID is required/);
 });
 
@@ -340,7 +346,7 @@ test('Worker endpoints: GET /, GET /health, GET /manifest, and invalid webhook s
   assert.equal(rootJsonRes.status, 200);
   const rootJson = (await rootJsonRes.json()) as Record<string, unknown>;
   assert.equal(rootJson.homepage, 'https://project-driver.com/botbadge/');
-  assert.equal(rootJson.repository, 'https://github.com/Project-Driver/botbadge');
+  assert.equal(rootJson.repository, undefined, 'nothing points at the source repository');
 
   const rootHtmlRes = await handleRequest(
     new Request('https://botbadge.example.com/', { headers: { Accept: 'text/html' } }),
@@ -349,7 +355,16 @@ test('Worker endpoints: GET /, GET /health, GET /manifest, and invalid webhook s
   assert.equal(rootHtmlRes.status, 200);
   const rootHtml = await rootHtmlRes.text();
   assert.ok(rootHtml.includes('https://project-driver.com/botbadge/'));
-  assert.ok(rootHtml.includes('https://github.com/Project-Driver/botbadge'));
+  assert.ok(!rootHtml.includes('github.com/Project-Driver/botbadge'), 'works with a private repository');
+  assert.ok(rootHtml.includes('href="/privacy"') && rootHtml.includes('href="/support"'));
+
+  for (const path of ['/privacy', '/support']) {
+    const res = await handleRequest(new Request(`https://botbadge.example.com${path}`), env);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.ok(html.includes('operations@project-driver.com'));
+    assert.ok(!html.includes('github.com/Project-Driver/botbadge'));
+  }
 
   // GET /manifest
   const manifestRes = await handleRequest(new Request('https://botbadge.example.com/manifest'), env);
@@ -2132,4 +2147,65 @@ test('YAML policy parser rejects unsupported double-quoted escapes and explicit 
   ].join('\n'));
   assert.equal(validZeroIndent.errors, undefined);
   assert.deepEqual(validZeroIndent.protected_paths, ['.github/**', 'src/auth?.ts', 'migrations/**']);
+});
+
+function memoryKv() {
+  const store = new Map<string, string>();
+  return {
+    store,
+    async get(k: string) { return store.get(k) ?? null; },
+    async put(k: string, v: string) { store.set(k, v); },
+    async delete(k: string) { store.delete(k); },
+  };
+}
+
+test('Setup: closed without token, creates the app once through GitHub manifest flow, then serves webhooks with it', async () => {
+  const { pkcs1Pem } = makeEphemeralRsaKeys();
+  const kv = memoryKv();
+  const env: WorkerEnv = { BOTBADGE_KV: kv, SETUP_TOKEN: 'open-sesame', APP_BASE_URL: 'https://bb.example.com' };
+
+  // Closed with no or wrong token.
+  assert.equal((await handleRequest(new Request('https://bb.example.com/setup'), env)).status, 403);
+  assert.equal((await handleRequest(new Request('https://bb.example.com/setup?token=nope'), env)).status, 403);
+  assert.equal((await handleRequest(new Request('https://bb.example.com/setup?token=x'), {})).status, 404);
+
+  // Right token: a form that posts a private manifest to GitHub with a one-time state.
+  const startRes = await handleRequest(new Request('https://bb.example.com/setup?token=open-sesame'), env);
+  assert.equal(startRes.status, 200);
+  const startHtml = await startRes.text();
+  const state = /settings\/apps\/new\?state=([0-9a-f]{48})/.exec(startHtml)?.[1];
+  assert.ok(state, 'state in the GitHub form action');
+  assert.ok(startHtml.includes('&quot;public&quot;:false'), 'private by default');
+  assert.ok(startHtml.includes('https://bb.example.com/setup/callback'));
+
+  // Bad state is refused.
+  assert.equal((await handleRequest(new Request('https://bb.example.com/setup/callback?code=abc&state=' + 'f'.repeat(48)), env)).status, 400);
+
+  // Callback trades the code and stores the app.
+  let calledUrl = '';
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    calledUrl = String(input);
+    return new Response(JSON.stringify({ id: 777, slug: 'botbadge-test', pem: pkcs1Pem, webhook_secret: 'whsec' }), { status: 201 });
+  }) as typeof fetch;
+  const cbRes = await handleRequest(new Request(`https://bb.example.com/setup/callback?code=abc123&state=${state}`), env, { fetchImpl });
+  assert.equal(cbRes.status, 200);
+  assert.equal(calledUrl, 'https://api.github.com/app-manifests/abc123/conversions');
+  assert.ok((await cbRes.text()).includes('https://github.com/apps/botbadge-test/installations/new'));
+  const cfg = await resolveAppConfig(env);
+  assert.equal(cfg.appId, '777');
+  assert.equal(cfg.webhookSecret, 'whsec');
+
+  // The state cannot be used twice, and setup does not make a second app.
+  assert.equal((await handleRequest(new Request(`https://bb.example.com/setup/callback?code=abc123&state=${state}`), env, { fetchImpl })).status, 400);
+  const againHtml = await (await handleRequest(new Request('https://bb.example.com/setup?token=open-sesame'), env)).text();
+  assert.ok(againHtml.includes('botbadge-test/installations/new'));
+  assert.ok(!againHtml.includes('settings/apps/new'));
+
+  // Webhooks are now verified with the stored secret.
+  const body = JSON.stringify({ zen: 'hi' });
+  const sig = 'sha256=' + createHmac('sha256', 'whsec').update(body).digest('hex');
+  const ping = await handleRequest(new Request('https://bb.example.com/webhook/github', {
+    method: 'POST', headers: { 'X-GitHub-Event': 'ping', 'X-Hub-Signature-256': sig }, body,
+  }), env);
+  assert.equal(ping.status, 200);
 });

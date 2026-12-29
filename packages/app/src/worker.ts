@@ -3,12 +3,26 @@ import { getInstallationToken, verifyWebhookSignature, type AppPermissions } fro
 import { CHECK_RUN_NAME, createGitHubApi, isValidRevisionSha } from './github.js';
 import { DEFAULT_POLICY, evaluatePolicy, formatCheckRunOutput, parsePolicyYaml } from './policy.js';
 import { extractProvenance } from './provenance.js';
+import {
+  consumeSetupState,
+  convertManifestCode,
+  createSetupState,
+  escapeHtml,
+  page,
+  readStoredApp,
+  renderPrivacyHtml,
+  renderSupportHtml,
+  tokenMatches,
+  type AppConfig,
+  type KvLike,
+} from './setup.js';
 
 export const APP_VERSION = '0.2.0';
 export const HOMEPAGE_URL = 'https://project-driver.com/botbadge/';
-export const REPOSITORY_URL = 'https://github.com/Project-Driver/botbadge';
-export const PRIVACY_URL = `${REPOSITORY_URL}/blob/main/PRIVACY.md`;
-export const SUPPORT_URL = `${REPOSITORY_URL}/blob/main/SUPPORT.md`;
+export const CONTACT_EMAIL = 'operations@project-driver.com';
+// Served by this Worker, so they work whether or not the source repository is public.
+export const PRIVACY_PATH = '/privacy';
+export const SUPPORT_PATH = '/support';
 
 // Minimal companion app permissions: read-only code/PRs + checks/labels write. NEVER contents: write.
 export const COMPANION_PERMISSIONS: AppPermissions = {
@@ -40,6 +54,30 @@ export interface WorkerEnv {
   GITHUB_WEBHOOK_SECRET?: string;
   GITHUB_API_BASE?: string;
   APP_BASE_URL?: string;
+  /** "true" makes the app installable by anyone (needed for Marketplace). Default: private to its owner. */
+  APP_PUBLIC?: string;
+  /** Holds the app created through /setup, and short-lived setup states. */
+  BOTBADGE_KV?: KvLike;
+  /** Secret that unlocks /setup. Without it, /setup is closed. */
+  SETUP_TOKEN?: string;
+}
+
+/** Wrangler secrets win; otherwise the app created through /setup. */
+export async function resolveAppConfig(env: WorkerEnv): Promise<AppConfig> {
+  if (env.GITHUB_APP_ID && env.GITHUB_PRIVATE_KEY_PEM && env.GITHUB_WEBHOOK_SECRET) {
+    return {
+      appId: env.GITHUB_APP_ID,
+      privateKeyPem: env.GITHUB_PRIVATE_KEY_PEM,
+      webhookSecret: env.GITHUB_WEBHOOK_SECRET,
+    };
+  }
+  const stored = await readStoredApp(env.BOTBADGE_KV);
+  return {
+    appId: env.GITHUB_APP_ID ?? stored?.id,
+    privateKeyPem: env.GITHUB_PRIVATE_KEY_PEM ?? stored?.pem,
+    webhookSecret: env.GITHUB_WEBHOOK_SECRET ?? stored?.webhookSecret,
+    slug: stored?.slug,
+  };
 }
 
 export interface WorkerDeps {
@@ -66,20 +104,23 @@ function htmlResponse(html: string, status = 200): Response {
   });
 }
 
-export function buildAppManifest(baseUrl = 'https://botbadge-app.project-driver.com'): Record<string, unknown> {
+export function buildAppManifest(
+  baseUrl = 'https://botbadge-app.project-driver.com',
+  options: { public?: boolean; name?: string } = {},
+): Record<string, unknown> {
   const origin = baseUrl.replace(/\/+$/, '');
   return {
-    name: 'BotBadge',
+    name: options.name ?? 'BotBadge',
     description:
-      'Shows which bot made each pull request, and holds bot changes to rules you set. Free and open source.',
+      'Shows which bot made each pull request, and holds bot changes to rules you set. Free.',
     url: HOMEPAGE_URL,
     hook_attributes: {
       url: `${origin}/webhook/github`,
       active: true,
     },
-    redirect_url: HOMEPAGE_URL,
+    redirect_url: `${origin}/setup/callback`,
     setup_url: HOMEPAGE_URL,
-    public: true,
+    public: options.public ?? false,
     default_permissions: { ...COMPANION_PERMISSIONS },
     default_events: ['pull_request', 'pull_request_review'],
   };
@@ -106,7 +147,7 @@ function renderLandingHtml(): string {
   <main>
     <h1>Know which bot changed your code</h1>
     <p>BotBadge adds one check to each pull request. It shows which bot made the change, and holds it to the rules you set. It cannot change your code.</p>
-    <nav><a href="${HOMEPAGE_URL}">About BotBadge</a> <a href="${REPOSITORY_URL}">Source code</a> <a href="${PRIVACY_URL}">Privacy</a> <a href="${SUPPORT_URL}">Support</a></nav>
+    <nav><a href="${HOMEPAGE_URL}">About BotBadge</a> <a href="${PRIVACY_PATH}">Privacy</a> <a href="${SUPPORT_PATH}">Support</a></nav>
   </main>
 </body>
 </html>`;
@@ -135,6 +176,7 @@ interface PullRequestPayload {
 async function processPullRequestEvent(
   event: 'pull_request' | 'pull_request_review',
   payload: PullRequestPayload,
+  config: AppConfig,
   env: WorkerEnv,
   fetchImpl: typeof fetch,
 ): Promise<Response> {
@@ -173,14 +215,14 @@ async function processPullRequestEvent(
     return jsonResponse({ ok: false, error: 'Webhook payload missing required pull request fields' }, 400);
   }
 
-  if (!env.GITHUB_APP_ID || !env.GITHUB_PRIVATE_KEY_PEM) {
+  if (!config.appId || !config.privateKeyPem) {
     return jsonResponse({ ok: false, error: 'Worker missing GITHUB_APP_ID or GITHUB_PRIVATE_KEY_PEM' }, 500);
   }
 
   const apiBase = env.GITHUB_API_BASE ?? 'https://api.github.com';
   const { token } = await getInstallationToken(
-    env.GITHUB_APP_ID,
-    env.GITHUB_PRIVATE_KEY_PEM,
+    config.appId,
+    config.privateKeyPem,
     installationId,
     [repoId],
     INSTALLATION_TOKEN_PERMISSIONS,
@@ -188,7 +230,7 @@ async function processPullRequestEvent(
     apiBase,
   );
 
-  const gh = createGitHubApi(token, { apiBase, fetchImpl, appId: env.GITHUB_APP_ID });
+  const gh = createGitHubApi(token, { apiBase, fetchImpl, appId: config.appId });
 
   // Verify PR head and base consistency before and after fetching PR inputs, and bind both
   // policy and changed files directly to exact commit SHAs (`baseSha` and `baseSha...headSha`)
@@ -343,11 +385,12 @@ export async function handleRequest(
       version: APP_VERSION,
       license: 'MIT',
       homepage: HOMEPAGE_URL,
-      repository: REPOSITORY_URL,
       endpoints: {
         health: '/health',
         manifest: '/manifest',
         webhook: '/webhook/github',
+        privacy: PRIVACY_PATH,
+        support: SUPPORT_PATH,
       },
     });
   }
@@ -358,7 +401,19 @@ export async function handleRequest(
 
   if (method === 'GET' && url.pathname === '/manifest') {
     const baseUrl = env.APP_BASE_URL || url.origin;
-    return jsonResponse(buildAppManifest(baseUrl));
+    return jsonResponse(buildAppManifest(baseUrl, { public: env.APP_PUBLIC === 'true' }));
+  }
+
+  if (method === 'GET' && url.pathname === PRIVACY_PATH) {
+    return htmlResponse(renderPrivacyHtml(CONTACT_EMAIL));
+  }
+
+  if (method === 'GET' && url.pathname === SUPPORT_PATH) {
+    return htmlResponse(renderSupportHtml(CONTACT_EMAIL));
+  }
+
+  if (method === 'GET' && (url.pathname === '/setup' || url.pathname === '/setup/callback')) {
+    return handleSetup(url, env, fetchImpl);
   }
 
   if (url.pathname === '/webhook/github') {
@@ -366,7 +421,8 @@ export async function handleRequest(
       return jsonResponse({ ok: false, error: 'Method not allowed' }, 405);
     }
 
-    const secret = env.GITHUB_WEBHOOK_SECRET ?? '';
+    const config = await resolveAppConfig(env);
+    const secret = config.webhookSecret ?? '';
     if (!secret) {
       return jsonResponse({ ok: false, error: 'Webhook secret not configured' }, 500);
     }
@@ -428,6 +484,7 @@ export async function handleRequest(
         return await processPullRequestEvent(
           event,
           payload as unknown as PullRequestPayload,
+          config,
           env,
           fetchImpl,
         );
@@ -444,6 +501,80 @@ export async function handleRequest(
   }
 
   return jsonResponse({ ok: false, error: 'Not found' }, 404);
+}
+
+function setupHtml(title: string, body: string, status = 200): Response {
+  return new Response(page(title, body), {
+    status,
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' },
+  });
+}
+
+function installLink(slug: string): string {
+  return `https://github.com/apps/${encodeURIComponent(slug)}/installations/new`;
+}
+
+/**
+ * Creates the hosted app in one click. /setup needs the SETUP_TOKEN and only works once:
+ * after an app is stored, it shows that app instead of making another.
+ */
+async function handleSetup(url: URL, env: WorkerEnv, fetchImpl: typeof fetch): Promise<Response> {
+  const kv = env.BOTBADGE_KV;
+  if (!kv || !env.SETUP_TOKEN) {
+    return setupHtml('Setup closed', '<h1>Setup is closed</h1><p>This app is already configured by its owner.</p>', 404);
+  }
+  const existing = await resolveAppConfig(env);
+  const done = (slug: string | undefined) =>
+    setupHtml(
+      'BotBadge app is ready',
+      `<h1>The BotBadge app is ready</h1>
+<p>Last step: install it, and pick only the repositories it should watch.</p>
+${slug ? `<p><a class="btn" href="${escapeHtml(installLink(slug))}">Install the app</a></p>` : ''}
+<div class="box">It can read pull requests and write one check and labels. It cannot push code, merge or change settings.</div>`,
+    );
+
+  if (url.pathname === '/setup') {
+    if (!tokenMatches(url.searchParams.get('token'), env.SETUP_TOKEN)) {
+      return setupHtml('Setup closed', '<h1>Setup is closed</h1><p>This link is missing its key.</p>', 403);
+    }
+    if (existing.appId) return done(existing.slug);
+    const state = await createSetupState(kv);
+    const baseUrl = env.APP_BASE_URL || url.origin;
+    const manifest = buildAppManifest(baseUrl, { public: env.APP_PUBLIC === 'true' });
+    const owner = url.searchParams.get('org');
+    const target =
+      owner && /^[A-Za-z0-9-]{1,39}$/.test(owner)
+        ? `https://github.com/organizations/${owner}/settings/apps/new?state=${state}`
+        : `https://github.com/settings/apps/new?state=${state}`;
+    return setupHtml(
+      'Create the BotBadge app',
+      `<h1>Create the BotBadge app</h1>
+<p>This makes the BotBadge GitHub App under the GitHub account you are signed in to. GitHub shows you the name and permissions first; press <strong>Create GitHub App</strong> there.</p>
+<div class="box">Permissions: read pull requests and the <code>.github/botbadge.yml</code> file, write one check and labels. It cannot push code.<br>Visible to: ${manifest.public ? 'anyone (Marketplace)' : 'only your account'}.</div>
+<form method="post" action="${escapeHtml(target)}">
+<input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}">
+<button class="btn" type="submit">Continue to GitHub</button>
+</form>`,
+    );
+  }
+
+  // /setup/callback
+  if (!(await consumeSetupState(kv, url.searchParams.get('state')))) {
+    return setupHtml('Link expired', '<h1>This link has expired</h1><p>Start again from the setup link.</p>', 400);
+  }
+  if (existing.appId) return done(existing.slug);
+  try {
+    const stored = await convertManifestCode(
+      url.searchParams.get('code') ?? '',
+      kv,
+      fetchImpl,
+      env.GITHUB_API_BASE ?? 'https://api.github.com',
+    );
+    return done(stored.slug);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Something went wrong.';
+    return setupHtml('Setup failed', `<h1>Setup did not finish</h1><p>${escapeHtml(msg)}</p>`, 502);
+  }
 }
 
 const worker = {
