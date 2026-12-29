@@ -5,7 +5,7 @@ Free, MIT-licensed **BotBadge GitHub Marketplace Companion App** running on Clou
 What it does on your pull requests:
 - Reads BotBadge provenance from bot authors (`*[bot]`), PR bodies, and commit trailers (`Bot-Role`, `Ran-on`, `Engine`, `Model`, `Agent`, `Lane`, `Requested-by`, `Requester-kind`, `Task`, `Tier`, `Reviewed-by`, `Review-verdict`).
 - Publishes a **`BotBadge Provenance`** GitHub Check Run with a structured summary and optional `.github/botbadge.yml` policy enforcement.
-- Enforces separation of duties (an AI agent or role cannot approve its own pull request).
+- Enforces separation of duties (a bot cannot approve commits it wrote, or work done under its own role).
 - Flags agent edits to protected paths (e.g. `.github/**`, `migrations/**`, `src/auth*.ts`) until a human approves.
 - Optionally applies clean informational labels (`by: botbadge`, `by: <role>`, `engine: <engine>`, `model: <model>`, `from: <requester>`) without ever touching merge or hold labels.
 
@@ -74,31 +74,26 @@ footer: true
    ```
 
 4. Verify deployment:
-   - `GET /health` returns `{"ok":true,"app":"botbadge","version":"0.1.0"}`
+   - `GET /health` returns `{"ok":true,"app":"botbadge","version":"0.2.0"}`
    - `GET /manifest` returns the GitHub App Manifest JSON
    - `POST /webhook/github` receives signed GitHub webhooks
 
 ## Endpoints
 
 - `GET /` - Landing page (HTML for browsers, JSON for API clients) linking to [project-driver.com/botbadge](https://project-driver.com/botbadge/) and [github.com/Project-Driver/botbadge](https://github.com/Project-Driver/botbadge).
-- `GET /health` - Health check returning `{ ok: true, app: "botbadge", version: "0.1.0" }`.
+- `GET /health` - Health check returning `{ ok: true, app: "botbadge", version: "0.2.0" }`.
 - `GET /manifest` - GitHub App Manifest JSON with minimal permissions.
 - `POST /webhook/github` - Signed (`X-Hub-Signature-256`) webhook receiver handling `pull_request`, `pull_request_review`, `installation`, `installation_repositories`, `marketplace_purchase`, and `ping`.
 
-## GitHub Marketplace Listing Checklist
+## What the check can and cannot tell you
 
-- [ ] App created as **Public** under the owning GitHub organization with minimal permissions (`metadata: read`, `contents: read`, `pull_requests: read`, `checks: write`, `issues: write`).
-- [ ] Webhook URL set to `https://<your-worker-domain>/webhook/github` with a strong webhook secret (`X-Hub-Signature-256` verified on every request).
-- [ ] Subscribed events: `pull_request`, `pull_request_review` (plus Marketplace webhook events enabled in Marketplace listing settings).
-- [ ] Free plan configured in GitHub Marketplace (`marketplace_purchase` events acknowledged cleanly with HTTP 200).
-- [ ] Homepage URL, Setup URL, Support URL, and Privacy Policy URL point to `https://project-driver.com/botbadge/`.
-- [ ] Logo, screenshots, and description emphasize MIT license, zero bot-key storage, and read-only repository contents.
+- The rules in `.github/botbadge.yml` are read from the branch the pull request will merge into, so a bot cannot loosen them in the change being checked.
+- Who opened and approved the pull request comes from GitHub. The tool, model and requester come from the commits, and the report says so.
+- A bot that works through a person's account and says nothing in its commits looks like that person.
+- Turn on GitHub's "Dismiss stale pull request approvals when new commits are pushed", so an approval does not cover later commits.
+- Make the `BotBadge Provenance` check required in your branch rules. Until then it informs and does not block.
 
-## Privacy Policy & Zero-Key-Storage Statement
-
-- **Zero bot-key storage:** BotBadge's companion app never receives, sees, stores, or proxies your local AI bot GitHub App private keys. All bot credentials stay exclusively in your local OS keychain via `@botbadge/cli`.
-- **Stateless processing:** The Worker processes each GitHub webhook in memory (verifying HMAC signature, reading PR metadata/trailers/`.github/botbadge.yml`, posting a Check Run and optional labels) and stores **no** database records, source code, diffs, or tokens.
-- **No external telemetry or third-party calls:** The Worker communicates only with `https://api.github.com` using short-lived, single-repository installation tokens.
+Privacy: [PRIVACY.md](../../PRIVACY.md). Help: [SUPPORT.md](../../SUPPORT.md). Listing text: [MARKETPLACE_LISTING.md](../../MARKETPLACE_LISTING.md).
 
 ## License
 
