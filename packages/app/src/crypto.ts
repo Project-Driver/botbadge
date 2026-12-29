@@ -98,18 +98,40 @@ export async function verifyWebhookSignature(
   return timingSafeEqualBytes(expectedSig, providedBytes);
 }
 
+function derLength(n: number): number[] {
+  if (n < 0x80) return [n];
+  const bytes: number[] = [];
+  while (n > 0) {
+    bytes.unshift(n & 0xff);
+    n >>= 8;
+  }
+  return [0x80 | bytes.length, ...bytes];
+}
+
+/** Wraps a PKCS#1 RSAPrivateKey (what GitHub hands out) in a PKCS#8 PrivateKeyInfo for Web Crypto. */
+export function pkcs1ToPkcs8(pkcs1: Uint8Array): Uint8Array<ArrayBuffer> {
+  // INTEGER 0, then AlgorithmIdentifier { rsaEncryption, NULL }
+  const head = [0x02, 0x01, 0x00, 0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00];
+  const octet = [0x04, ...derLength(pkcs1.length)];
+  const bodyLength = head.length + octet.length + pkcs1.length;
+  const prefix = [0x30, ...derLength(bodyLength), ...head, ...octet];
+  const out = new Uint8Array(new ArrayBuffer(prefix.length + pkcs1.length));
+  out.set(prefix, 0);
+  out.set(pkcs1, prefix.length);
+  return out;
+}
+
 function parsePkcs8Pem(pem: string): Uint8Array<ArrayBuffer> {
   const normalized = pem.replace(/\\n/g, '\n').trim();
-  if (/-----BEGIN RSA PRIVATE KEY-----/.test(normalized)) {
-    throw new Error(
-      'Unsupported PKCS#1 private key (BEGIN RSA PRIVATE KEY). Convert to PKCS#8 first: openssl pkcs8 -topk8 -inform PEM -outform PEM -nocrypt -in key.pem -out key-pkcs8.pem',
-    );
+  const rsa = normalized.match(/-----BEGIN RSA PRIVATE KEY-----([\s\S]*?)-----END RSA PRIVATE KEY-----/);
+  if (rsa) {
+    return pkcs1ToPkcs8(base64ToBytes(rsa[1]));
   }
   const match = normalized.match(
     /-----BEGIN PRIVATE KEY-----([\s\S]*?)-----END PRIVATE KEY-----/,
   );
   if (!match) {
-    throw new Error('Invalid PKCS#8 private key PEM: expected BEGIN PRIVATE KEY block');
+    throw new Error('Invalid private key PEM: expected a BEGIN PRIVATE KEY or BEGIN RSA PRIVATE KEY block');
   }
   return base64ToBytes(match[1]);
 }

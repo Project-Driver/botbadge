@@ -1,7 +1,6 @@
 # BotBadge support
 
-- **Something is broken, or you have an idea:** [open an issue](https://github.com/Project-Driver/botbadge/issues). Leave out tokens and private code.
-- **Anything private, or a security problem:** operations@project-driver.com. Please do not put a security problem in an issue.
+- **Something is broken, you have an idea, or you found a security problem:** write to operations@project-driver.com. Leave out tokens and private code.
 
 ## Common questions
 
