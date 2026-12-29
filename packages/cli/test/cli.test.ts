@@ -18,8 +18,8 @@ import { main } from '../src/index.js';
 
 process.env.BOTBADGE_HOME = mkdtempSync(path.join(os.tmpdir(), 'botbadge-home-'));
 const pem = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
-const registration = { type: 'add', agent: 'software-engineer', machine: 'mammoth', name: 'Relay Software Engineer', manifest: { appId: 123, slug: 'relay-software-engineer', pem, clientId: 'client' } } as const;
-const tokenRequest = { type: 'token', agent: 'software-engineer', repo: 'pd/relay' } as const;
+const registration = { type: 'add', agent: 'software-engineer', machine: 'build-server', name: 'Relay Software Engineer', manifest: { appId: 123, slug: 'relay-software-engineer', pem, clientId: 'client' } } as const;
+const tokenRequest = { type: 'token', agent: 'software-engineer', repo: 'acme/web' } as const;
 const engineerAccess = { contents: 'write', pull_requests: 'write' };
 const fixtureToken: Token = { token: 'bot-token', expiresAt: Date.now() + 3600000, slug: registration.manifest.slug, botUserId: 456 };
 const temp = () => mkdtempSync(path.join(os.tmpdir(), 'botbadge-test-'));
@@ -65,7 +65,7 @@ test('setup passes the role name and role access to the stub and stores result',
   const dir = temp();
   try {
     const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, []));
-    assert.equal(await main(['setup', '--roles', 'software-engineer', '--product', 'relay', '--org', 'pd', '--machine', 'Mammoth'], client(store), async input => {
+    assert.equal(await main(['setup', '--roles', 'software-engineer', '--product', 'relay', '--org', 'pd', '--machine', 'Build-Server'], client(store), async input => {
       assert.deepEqual(input, { owner: 'pd', org: 'pd', name: registration.name, description: 'Software Engineer: writes code, pushes branches and opens pull requests', permissions: engineerAccess });
       return registration.manifest;
     }), 0);
@@ -82,11 +82,11 @@ test('every role: app created asking for its access, token minted with exactly t
       const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, calls));
       const name = appName('Relay', key);
       let asked: object | undefined;
-      assert.equal(await main(['setup', '--roles', key, '--product', 'Relay', '--org', 'pd', '--machine', 'mammoth'], client(store), async input => {
+      assert.equal(await main(['setup', '--roles', key, '--product', 'Relay', '--org', 'pd', '--machine', 'build-server'], client(store), async input => {
         asked = input.permissions; return { ...registration.manifest, slug: slugFor(name) };
       }), 0);
       assert.deepEqual(asked, r.permissions);
-      await store.handle({ type: 'token', agent: key, repo: 'pd/relay' });
+      await store.handle({ type: 'token', agent: key, repo: 'acme/web' });
       assert.deepEqual(calls.find(c => c[0] === 'token'), ['token', 12, 34, r.permissions]);
     } finally { rmSync(dir, {recursive: true, force: true}); }
   }
@@ -95,11 +95,11 @@ test('store re-checks names and slugs, and ignores extra permission fields from 
   const dir = temp(); const calls: unknown[][] = [];
   try {
     const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, calls));
-    for (const [name, slug] of [['pd-codex-mammoth-bot', 'pd-codex-mammoth-bot'], ['Relay Review Bot', 'relay-review-bot'], ['Relay Code Reviewer', 'relay-software-engineer']]) {
+    for (const [name, slug] of [['acme-codex-build-bot', 'acme-codex-build-bot'], ['Relay Review Bot', 'relay-review-bot'], ['Relay Code Reviewer', 'relay-software-engineer']]) {
       await assert.rejects(store.handle({ ...registration, agent: 'code-reviewer', name, manifest: { ...registration.manifest, slug } }), /capitalize|bot|slug/);
     }
     await store.handle({ ...registration, agent: 'code-reviewer', name: 'Relay Code Reviewer', manifest: { ...registration.manifest, slug: 'relay-code-reviewer' }, permissions: { contents: 'write', administration: 'write' } } as never);
-    await store.handle({ type: 'token', agent: 'code-reviewer', repo: 'pd/relay', permissions: { contents: 'write' } } as never);
+    await store.handle({ type: 'token', agent: 'code-reviewer', repo: 'acme/web', permissions: { contents: 'write' } } as never);
     assert.deepEqual(calls.find(c => c[0] === 'token'), ['token', 12, 34, { contents: 'read', pull_requests: 'write' }]);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
@@ -111,27 +111,27 @@ test('refuses to run in a repo whose own config could carry a human credential',
     const ask: StoreClient = async <T>() => fixtureToken as T;
     const never = (() => { assert.fail('child spawned'); }) as never;
     git(['config', 'http.https://github.com/.extraHeader', 'AUTHORIZATION: basic human']);
-    await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], ask, never, dir), /extraHeader/);
+    await assert.rejects(runBot('software-engineer', 'acme/web', ['x'], ask, never, dir), /extraHeader/);
     git(['config', '--unset', 'http.https://github.com/.extraHeader']);
-    git(['remote', 'add', 'origin', 'https://human:ghp_secret@github.com/pd/relay.git']);
-    await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], ask, never, dir), /embedded/);
-    git(['remote', 'set-url', 'origin', 'git@github.com:pd/relay.git']);
+    git(['remote', 'add', 'origin', 'https://human:ghp_secret@github.com/acme/web.git']);
+    await assert.rejects(runBot('software-engineer', 'acme/web', ['x'], ask, never, dir), /embedded/);
+    git(['remote', 'set-url', 'origin', 'git@github.com:acme/web.git']);
     git(['config', 'url.https://human:ghp_secret@github.com/.pushInsteadOf', 'https://github.com/']);
-    await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], ask, never, dir), /embedded/);
+    await assert.rejects(runBot('software-engineer', 'acme/web', ['x'], ask, never, dir), /embedded/);
     git(['config', '--remove-section', 'url.https://human:ghp_secret@github.com/']);
     // A header hidden in an included file is caught too, and inherited GIT_CONFIG_* cannot blind the check.
     writeFileSync(path.join(dir, 'extra.inc'), '[http "https://github.com/"]\n\textraHeader = AUTHORIZATION: basic human\n');
     git(['config', 'include.path', path.join(dir, 'extra.inc')]);
     const saved = { ...process.env };
     Object.assign(process.env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'include.path', GIT_CONFIG_VALUE_0: '' });
-    try { await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], ask, never, dir), /extraHeader/); }
+    try { await assert.rejects(runBot('software-engineer', 'acme/web', ['x'], ask, never, dir), /extraHeader/); }
     finally { for (const k of ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0']) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; } }
     git(['config', '--unset', 'include.path']);
     // The child cannot be pointed at a different, unchecked repo through GIT_DIR and friends.
-    const env = botEnvironment('software-engineer', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'envtmp-')), { ...process.env, GIT_DIR: '/elsewhere/.git', GIT_WORK_TREE: '/elsewhere', GIT_COMMON_DIR: '/elsewhere/.git' });
+    const env = botEnvironment('software-engineer', 'acme/web', fixtureToken, mkdtempSync(path.join(dir, 'envtmp-')), { ...process.env, GIT_DIR: '/elsewhere/.git', GIT_WORK_TREE: '/elsewhere', GIT_COMMON_DIR: '/elsewhere/.git' });
     for (const k of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR']) assert.equal(env[k], undefined);
     // The command runs in the folder that was checked.
-    const code = await runBot('software-engineer', 'pd/relay', [process.execPath, '-e', `process.exit(require('node:fs').realpathSync(process.cwd()) === require('node:fs').realpathSync(${JSON.stringify(dir)}) ? 5 : 1)`], ask, undefined, dir);
+    const code = await runBot('software-engineer', 'acme/web', [process.execPath, '-e', `process.exit(require('node:fs').realpathSync(process.cwd()) === require('node:fs').realpathSync(${JSON.stringify(dir)}) ? 5 : 1)`], ask, undefined, dir);
     assert.equal(code, 5);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
@@ -142,7 +142,7 @@ test('scope, cache and refresh at 50 minutes with fake clock', async () => {
     await store.handle(registration);
     const first = await store.handle(tokenRequest) as Token;
     assert.equal(first.botUserId, 456);
-    assert.deepEqual(calls, [['installation','pd/relay'], ['repo','pd/relay',12], ['token',12,34,engineerAccess], ['user', registration.manifest.slug]]);
+    assert.deepEqual(calls, [['installation','acme/web'], ['repo','acme/web',12], ['token',12,34,engineerAccess], ['user', registration.manifest.slug]]);
     time += 49 * 60000;
     assert.deepEqual(await store.handle(tokenRequest), first);
     time += 60000;
@@ -173,7 +173,7 @@ test('JWT claims are app id and specified time window', () => {
 test('isolated environment and bot user identity, ignoring inherited human credentials', () => {
   const dir = temp();
   try {
-    const env = botEnvironment('software-engineer', 'pd/relay', fixtureToken, dir, { ...process.env, GH_TOKEN:'human', GITHUB_TOKEN:'human', GH_ENTERPRISE_TOKEN:'human', GITHUB_ENTERPRISE_TOKEN:'human', SSH_AUTH_SOCK:'/human/ssh', GH_CONFIG_DIR:'/human/gh', GIT_CONFIG_COUNT:'1', GIT_CONFIG_KEY_0:'credential.helper', GIT_CONFIG_VALUE_0:'human' });
+    const env = botEnvironment('software-engineer', 'acme/web', fixtureToken, dir, { ...process.env, GH_TOKEN:'human', GITHUB_TOKEN:'human', GH_ENTERPRISE_TOKEN:'human', GITHUB_ENTERPRISE_TOKEN:'human', SSH_AUTH_SOCK:'/human/ssh', GH_CONFIG_DIR:'/human/gh', GIT_CONFIG_COUNT:'1', GIT_CONFIG_KEY_0:'credential.helper', GIT_CONFIG_VALUE_0:'human' });
     assert.equal(env.GH_TOKEN, 'bot-token'); assert.equal(env.GITHUB_TOKEN, 'bot-token');
     for (const key of ['GH_ENTERPRISE_TOKEN','GITHUB_ENTERPRISE_TOKEN','SSH_AUTH_SOCK']) assert.equal(env[key], undefined);
     assert.equal(env.GIT_CONFIG_NOSYSTEM, '1'); assert.equal(env.GIT_SSH_COMMAND,'false');
@@ -193,7 +193,7 @@ test('store or mint failure never spawns child with inherited human creds', asyn
   try {
     for (const message of ['store unreadable', 'mint failed']) {
       const ask: StoreClient = async () => { throw new Error(message); };
-      await assert.rejects(runBot('software-engineer','pd/relay',['never'],ask, (() => { assert.fail('child spawned'); }) as never), new RegExp(message));
+      await assert.rejects(runBot('software-engineer','acme/web',['never'],ask, (() => { assert.fail('child spawned'); }) as never), new RegExp(message));
     }
   } finally {
     for (const key of ['GH_TOKEN', 'SSH_AUTH_SOCK', 'GH_CONFIG_DIR']) {
@@ -210,7 +210,7 @@ test('real git credential lookup cannot execute a repository-local human helper'
     const git = (args: string[]) => spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
     assert.equal(git(['init', '--quiet']).status, 0);
     assert.equal(git(['config', 'credential.helper', `!echo human > '${marker}'`]).status, 0);
-    const env = botEnvironment('software-engineer', 'pd/relay', fixtureToken, dir);
+    const env = botEnvironment('software-engineer', 'acme/web', fixtureToken, dir);
     const result = spawnSync('git', ['credential', 'fill'], { cwd: repo, env, input: 'protocol=https\nhost=evil.com\n\n', encoding: 'utf8' });
     assert.notEqual(result.status, 0);
     assert.ok(!result.stdout.includes('password='));
@@ -219,12 +219,12 @@ test('real git credential lookup cannot execute a repository-local human helper'
 });
 test('child receives bot token and exit code passes through', async () => {
   const ask: StoreClient = async <T>() => fixtureToken as T;
-  const code = await runBot('software-engineer','pd/relay',[process.execPath,'-e','process.exit(process.env.GH_TOKEN === "bot-token" ? 17 : 1)'],ask);
+  const code = await runBot('software-engineer','acme/web',[process.execPath,'-e','process.exit(process.env.GH_TOKEN === "bot-token" ? 17 : 1)'],ask);
   assert.equal(code,17);
 });
 test('credential helper checks exact host and protocol, store and erase are no-ops', async () => {
   let calls = 0; const ask: StoreClient = async <T>() => { calls++; return fixtureToken as T; };
-  const env = { BOTBADGE_AGENT:'software-engineer', BOTBADGE_REPO:'pd/relay' };
+  const env = { BOTBADGE_AGENT:'software-engineer', BOTBADGE_REPO:'acme/web' };
   assert.equal(await credential('get','protocol=https\nhost=github.com\n\n',env,ask),'username=x-access-token\npassword=bot-token\n\n');
   for (const [protocol,host] of [['https','gist.github.com'],['https','evil.com'],['http','github.com']]) await assert.rejects(credential('get',`protocol=${protocol}\nhost=${host}\n`,env,ask), /refused/);
   for (const action of ['store','erase']) assert.equal(await credential(action,'',env,ask),'');
@@ -248,7 +248,7 @@ test('setup makes all three role bots in one go, and checks every name before an
   try {
     const store = new Store(dir, Buffer.alloc(32), mockApi(Date.now, []));
     const made: string[] = [];
-    assert.equal(await main(['setup', '--product', 'Relay', '--org', 'pd', '--machine', 'mammoth'], client(store), async input => {
+    assert.equal(await main(['setup', '--product', 'Relay', '--org', 'pd', '--machine', 'build-server'], client(store), async input => {
       made.push(input.name); return { ...registration.manifest, slug: slugFor(input.name) };
     }), 0);
     assert.deepEqual(made, ['Relay Software Engineer', 'Relay Code Reviewer', 'Relay Release Engineer']);
@@ -324,7 +324,7 @@ test('who-ran-it line on every bot commit, even with --no-verify; repo hooks sti
 touch '${marker}'
 `, { mode: 0o755 });
     const envdir = mkdtempSync(path.join(dir, 'env-'));
-    const env = botEnvironment('software-engineer', 'pd/relay', fixtureToken, envdir, process.env, 'Codex');
+    const env = botEnvironment('software-engineer', 'acme/web', fixtureToken, envdir, process.env, 'Codex');
     assert.equal(git(['commit', '--allow-empty', '-q', '-m', 'first'], env).status, 0);
     assert.ok(existsSync(marker), 'repo pre-commit hook still runs');
     assert.equal(git(['commit', '--allow-empty', '-q', '--no-verify', '-m', 'second'], env).status, 0);
@@ -347,7 +347,7 @@ test('repo hooks in a custom folder (core.hooksPath, e.g. .husky) still run, and
     const marker = path.join(dir, 'husky-ran');
     writeFileSync(path.join(repo, '.husky', 'pre-commit'), `#!/bin/sh\ntouch '${marker}'\n[ -f '${path.join(dir, 'block')}' ] && exit 1\nexit 0\n`, { mode: 0o755 });
     assert.equal(git(['config', 'core.hooksPath', '.husky']).status, 0);
-    const env = botEnvironment('software-engineer', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env-')), process.env, 'Claude');
+    const env = botEnvironment('software-engineer', 'acme/web', fixtureToken, mkdtempSync(path.join(dir, 'env-')), process.env, 'Claude');
     assert.equal(git(['commit', '--allow-empty', '-q', '-m', 'one'], env).status, 0);
     assert.ok(existsSync(marker));
     writeFileSync(path.join(dir, 'block'), '');
@@ -374,19 +374,19 @@ test('activity log: every run and every refusal is recorded locally', async () =
   try {
     const ok: StoreClient = async <T>() => fixtureToken as T;
     const paused: StoreClient = async () => { throw new Error('Relay Software Engineer is paused.'); };
-    assert.equal(await runBot('software-engineer', 'pd/relay', [process.execPath, '-e', 'process.exit(0)'], ok, undefined, dir, logFile), 0);
-    assert.equal(await runBot('software-engineer', 'pd/relay', [process.execPath, '-e', 'process.exit(3)'], ok, undefined, dir, logFile), 3);
-    await assert.rejects(runBot('software-engineer', 'pd/relay', ['x'], paused, undefined, dir, logFile), /paused/);
+    assert.equal(await runBot('software-engineer', 'acme/web', [process.execPath, '-e', 'process.exit(0)'], ok, undefined, dir, logFile), 0);
+    assert.equal(await runBot('software-engineer', 'acme/web', [process.execPath, '-e', 'process.exit(3)'], ok, undefined, dir, logFile), 3);
+    await assert.rejects(runBot('software-engineer', 'acme/web', ['x'], paused, undefined, dir, logFile), /paused/);
     const entries = readLog(logFile);
     assert.deepEqual(entries.map(e => e.result), ['ok', 'exit 3', 'refused: Relay Software Engineer is paused.']);
-    assert.ok(entries.every(e => e.role === 'software-engineer' && e.repo === 'pd/relay' && e.folder === dir));
+    assert.ok(entries.every(e => e.role === 'software-engineer' && e.repo === 'acme/web' && e.folder === dir));
     assert.equal(statSync(logFile).mode & 0o777, 0o600);
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 test('Linux and Windows data folders', () => {
-  assert.deepEqual(locations('linux', '/home/omar', {}), {data:'/home/omar/.botbadge'});
-  assert.deepEqual(locations('win32', 'C:\\Users\\Omar', {}), {data:'C:\\Users\\Omar\\.botbadge'});
-  assert.deepEqual(locations('linux', '/home/omar', { BOTBADGE_HOME: '/srv/botbadge' }), {data:'/srv/botbadge'});
+  assert.deepEqual(locations('linux', '/home/alex', {}), {data:'/home/alex/.botbadge'});
+  assert.deepEqual(locations('win32', 'C:\\Users\\Alex', {}), {data:'C:\\Users\\Alex\\.botbadge'});
+  assert.deepEqual(locations('linux', '/home/alex', { BOTBADGE_HOME: '/srv/botbadge' }), {data:'/srv/botbadge'});
 });
 test('keychain interface and fallback key file warning and permissions', () => {
   const dir = temp(); const warnings: string[] = []; const warn = (value:string) => warnings.push(value);
@@ -400,8 +400,8 @@ test('keychain interface and fallback key file warning and permissions', () => {
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 test('GitHub remote parsing supports HTTPS and both SSH forms', () => {
-  for (const remote of ['https://github.com/PD/Relay.git','git@github.com:PD/Relay.git','ssh://git@github.com/PD/Relay.git']) assert.equal(repoFromRemote(remote),'pd/relay');
-  assert.throws(()=>repoFromRemote('https://evil.com/PD/Relay'),/Cannot resolve/);
+  for (const remote of ['https://github.com/Acme/Web.git','git@github.com:Acme/Web.git','ssh://git@github.com/Acme/Web.git']) assert.equal(repoFromRemote(remote),'acme/web');
+  assert.throws(()=>repoFromRemote('https://evil.com/Acme/Web'),/Cannot resolve/);
 });
 test('full provenance trailers written into real git commits; blank optionals omitted', () => {
   const dir = temp();
@@ -409,12 +409,12 @@ test('full provenance trailers written into real git commits; blank optionals om
     const repo = path.join(dir, 'repo'); mkdirSync(repo);
     const git = (args: string[], env?: NodeJS.ProcessEnv) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env });
     assert.equal(git(['init', '--quiet']).status, 0);
-    const fullEnv = botEnvironment('software-engineer', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env1-')), process.env, {
+    const fullEnv = botEnvironment('software-engineer', 'acme/web', fixtureToken, mkdtempSync(path.join(dir, 'env1-')), process.env, {
       engine: 'antigravity',
       model: 'gemini',
       agent: 'relay-builder',
       lane: 'pr-autoclear',
-      requestedBy: 'omar',
+      requestedBy: 'alex',
       requesterKind: 'human',
       task: '#3408',
       tier: 'sub',
@@ -426,12 +426,12 @@ test('full provenance trailers written into real git commits; blank optionals om
     assert.match(fullMsg, /^Model: gemini$/m);
     assert.match(fullMsg, /^Agent: relay-builder$/m);
     assert.match(fullMsg, /^Lane: pr-autoclear$/m);
-    assert.match(fullMsg, /^Requested-by: omar$/m);
+    assert.match(fullMsg, /^Requested-by: alex$/m);
     assert.match(fullMsg, /^Requester-kind: human$/m);
     assert.match(fullMsg, /^Task: #3408$/m);
     assert.match(fullMsg, /^Tier: sub$/m);
 
-    const minEnv = botEnvironment('software-engineer', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env2-')), {}, { engine: 'codex' });
+    const minEnv = botEnvironment('software-engineer', 'acme/web', fixtureToken, mkdtempSync(path.join(dir, 'env2-')), {}, { engine: 'codex' });
     assert.equal(git(['commit', '--allow-empty', '-q', '-m', 'minimal provenance'], minEnv).status, 0);
     const minMsg = git(['log', '-1', '--format=%B']).stdout;
     assert.match(minMsg, /^Bot-Role: software-engineer$/m);
@@ -450,10 +450,10 @@ test('provenance validation rejects bad enums and --require-provenance fails clo
     const ok: StoreClient = async <T>() => fixtureToken as T;
     const never = (() => { assert.fail('child spawned'); }) as never;
     await assert.rejects(
-      runBot('software-engineer', 'pd/relay', ['x'], ok, never, dir, logFile, { engine: 'codex', requireProvenance: true }),
+      runBot('software-engineer', 'acme/web', ['x'], ok, never, dir, logFile, { engine: 'codex', requireProvenance: true }),
       /--require-provenance requires/,
     );
-    const code = await runBot('software-engineer', 'pd/relay', [process.execPath, '-e', 'process.exit(0)'], ok, undefined, dir, logFile, {
+    const code = await runBot('software-engineer', 'acme/web', [process.execPath, '-e', 'process.exit(0)'], ok, undefined, dir, logFile, {
       engine: 'antigravity',
       model: 'gemini',
       agent: 'relay-builder',
@@ -478,24 +478,24 @@ test('provenance validation rejects bad enums and --require-provenance fails clo
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 test('botbadge trailers command formats exact trailer lines', async () => {
-  const lines = formatTrailers('software-engineer', 'mammoth', {
+  const lines = formatTrailers('software-engineer', 'build-server', {
     engine: 'antigravity',
     model: 'gemini',
     agent: 'relay-builder',
     lane: 'pr-autoclear',
-    requestedBy: 'omar',
+    requestedBy: 'alex',
     requesterKind: 'human',
     task: '#274',
     tier: 'sub',
   });
   assert.deepEqual(lines, [
     'Bot-Role: software-engineer',
-    'Ran-on: mammoth',
+    'Ran-on: build-server',
     'Engine: antigravity',
     'Model: gemini',
     'Agent: relay-builder',
     'Lane: pr-autoclear',
-    'Requested-by: omar',
+    'Requested-by: alex',
     'Requester-kind: human',
     'Task: #274',
     'Tier: sub',
@@ -519,12 +519,12 @@ test('reviewed-by trailers, separation-of-duties verify, and audit summary', asy
     const git = (args: string[], env?: NodeJS.ProcessEnv) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env });
     assert.equal(git(['init', '--quiet']).status, 0);
 
-    const goodEnv = botEnvironment('software-engineer', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env-g-')), {}, {
+    const goodEnv = botEnvironment('software-engineer', 'acme/web', fixtureToken, mkdtempSync(path.join(dir, 'env-g-')), {}, {
       engine: 'antigravity',
       model: 'gemini',
       agent: 'relay-builder',
       lane: 'pr-autoclear',
-      requestedBy: 'omar',
+      requestedBy: 'alex',
       requesterKind: 'human',
       task: '#3408',
       tier: 'sub',
@@ -537,7 +537,7 @@ test('reviewed-by trailers, separation-of-duties verify, and audit summary', asy
     assert.equal(goodCheck.trailers['Reviewed-by'], 'relay-code-reviewer[bot]');
     assert.equal(goodCheck.trailers['Review-verdict'], 'approved');
 
-    const selfEnv = botEnvironment('software-engineer', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env-s-')), {}, {
+    const selfEnv = botEnvironment('software-engineer', 'acme/web', fixtureToken, mkdtempSync(path.join(dir, 'env-s-')), {}, {
       engine: 'codex',
       reviewedBy: 'relay-software-engineer[bot]',
       reviewVerdict: 'approved',
@@ -550,9 +550,9 @@ test('reviewed-by trailers, separation-of-duties verify, and audit summary', asy
     assert.ok(selfCheck.issues.some(i => /Requester-kind/.test(i)));
 
     // Same-role conflict even with a different bot slug or forged Bot-Role trailer
-    const roleEnv = botEnvironment('helper', 'pd/relay', fixtureToken, mkdtempSync(path.join(dir, 'env-r-')), {}, {
+    const roleEnv = botEnvironment('helper', 'acme/web', fixtureToken, mkdtempSync(path.join(dir, 'env-r-')), {}, {
       engine: 'codex',
-      requestedBy: 'omar',
+      requestedBy: 'alex',
       requesterKind: 'human',
       reviewedBy: 'other-software-engineer[bot]',
       reviewVerdict: 'approved',
@@ -581,11 +581,11 @@ test('reviewed-by trailers, separation-of-duties verify, and audit summary', asy
             'dup agent trailers',
             '',
             'Bot-Role: helper',
-            'Ran-on: mammoth',
+            'Ran-on: build-server',
             'Engine: codex',
             'Agent: relay-code-reviewer',
             'Agent: other-agent',
-            'Requested-by: omar',
+            'Requested-by: alex',
             'Requester-kind: human',
             'Reviewed-by: relay-code-reviewer[bot]',
           ].join('\n'),
@@ -612,9 +612,9 @@ test('reviewed-by trailers, separation-of-duties verify, and audit summary', asy
             '',
             'Bot-Role: code-reviewer',
             'Bot-Role: helper',
-            'Ran-on: mammoth',
+            'Ran-on: build-server',
             'Engine: codex',
-            'Requested-by: omar',
+            'Requested-by: alex',
             'Requester-kind: human',
             'Reviewed-by: acme-code-reviewer[bot]',
           ].join('\n'),
@@ -640,9 +640,9 @@ test('reviewed-by trailers, separation-of-duties verify, and audit summary', asy
             'dup co-author and reviewed-by',
             '',
             'Bot-Role: software-engineer',
-            'Ran-on: mammoth',
+            'Ran-on: build-server',
             'Engine: codex',
-            'Requested-by: omar',
+            'Requested-by: alex',
             'Requester-kind: human',
             'Co-authored-by: Reviewer Bot <99+relay-code-reviewer[bot]@users.noreply.github.com>',
             'Co-authored-by: Helper Bot <100+helper-bot[bot]@users.noreply.github.com>',
@@ -680,9 +680,9 @@ test('reviewed-by trailers, separation-of-duties verify, and audit summary', asy
             'human committer self-review',
             '',
             'Bot-Role: software-engineer',
-            'Ran-on: mammoth',
+            'Ran-on: build-server',
             'Engine: codex',
-            'Requested-by: omar',
+            'Requested-by: alex',
             'Requester-kind: human',
             'Reviewed-by: @alice',
             'Review-verdict: approved',
@@ -712,11 +712,11 @@ test('reviewed-by trailers, separation-of-duties verify, and audit summary', asy
             'human committer independent review',
             '',
             'Bot-Role: software-engineer',
-            'Ran-on: mammoth',
+            'Ran-on: build-server',
             'Engine: codex',
-            'Requested-by: omar',
+            'Requested-by: alex',
             'Requester-kind: human',
-            'Reviewed-by: omar',
+            'Reviewed-by: alex',
             'Review-verdict: approved',
           ].join('\n'),
         ],
@@ -729,9 +729,9 @@ test('reviewed-by trailers, separation-of-duties verify, and audit summary', asy
     assert.equal(independentCommitterCheck.attribution, 'local-git');
 
     const summary = summarizeAudit([
-      { time: new Date().toISOString(), role: 'software-engineer', repo: 'pd/relay', command: 'git push', folder: dir, result: 'ok', seconds: 2, engine: 'antigravity', model: 'gemini', requesterKind: 'human', tier: 'sub' },
-      { time: new Date().toISOString(), role: 'code-reviewer', repo: 'pd/relay', command: 'gh pr review', folder: dir, result: 'refused: paused', seconds: 0, engine: 'muse', model: 'muse-wonder', requesterKind: 'system', tier: 'free' },
-      { time: new Date().toISOString(), role: 'software-engineer', repo: 'pd/relay', command: 'npm test', folder: dir, result: 'exit 1', seconds: 5, engine: 'opencode', model: 'nim-super', requesterKind: 'team', tier: 'free' },
+      { time: new Date().toISOString(), role: 'software-engineer', repo: 'acme/web', command: 'git push', folder: dir, result: 'ok', seconds: 2, engine: 'antigravity', model: 'gemini', requesterKind: 'human', tier: 'sub' },
+      { time: new Date().toISOString(), role: 'code-reviewer', repo: 'acme/web', command: 'gh pr review', folder: dir, result: 'refused: paused', seconds: 0, engine: 'muse', model: 'muse-wonder', requesterKind: 'system', tier: 'free' },
+      { time: new Date().toISOString(), role: 'software-engineer', repo: 'acme/web', command: 'npm test', folder: dir, result: 'exit 1', seconds: 5, engine: 'opencode', model: 'nim-super', requesterKind: 'team', tier: 'free' },
     ]);
     assert.equal(summary.total, 3);
     assert.equal(summary.ok, 1);

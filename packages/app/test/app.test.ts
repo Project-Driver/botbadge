@@ -136,12 +136,12 @@ test('provenance extraction parses bot authors, PR body, commit trailers, and se
     'Implement feature X',
     '',
     'Bot-Role: software-engineer',
-    'Ran-on: mammoth',
+    'Ran-on: build-server',
     'Engine: codex',
     'Model: gpt-5.3-codex',
     'Agent: relay-builder',
     'Lane: feat/app',
-    'Requested-by: @omar',
+    'Requested-by: @alex',
     'Requester-kind: human',
     'Task: #3120',
     'Tier: sub',
@@ -150,12 +150,12 @@ test('provenance extraction parses bot authors, PR body, commit trailers, and se
   ].join('\n'));
 
   assert.equal(trailers['Bot-Role'], 'software-engineer');
-  assert.equal(trailers['Ran-on'], 'mammoth');
+  assert.equal(trailers['Ran-on'], 'build-server');
   assert.equal(trailers['Engine'], 'codex');
   assert.equal(trailers['Model'], 'gpt-5.3-codex');
   assert.equal(trailers['Agent'], 'relay-builder');
   assert.equal(trailers['Lane'], 'feat/app');
-  assert.equal(trailers['Requested-by'], '@omar');
+  assert.equal(trailers['Requested-by'], '@alex');
   assert.equal(trailers['Requester-kind'], 'human');
   assert.equal(trailers['Task'], '#3120');
   assert.equal(trailers['Tier'], 'sub');
@@ -166,17 +166,17 @@ test('provenance extraction parses bot authors, PR body, commit trailers, and se
   const clean = extractProvenance({
     authorLogin: 'relay-software-engineer[bot]',
     authorType: 'Bot',
-    prBody: 'Summary\n\nRequested-by: @omar\nRequester-kind: human\nTask: #42',
+    prBody: 'Summary\n\nRequested-by: @alex\nRequester-kind: human\nTask: #42',
     commits: [
       {
-        message: 'feat: add check run\n\nBot-Role: software-engineer\nRan-on: mammoth\nEngine: codex\nModel: gpt-5.3-codex',
+        message: 'feat: add check run\n\nBot-Role: software-engineer\nRan-on: build-server\nEngine: codex\nModel: gpt-5.3-codex',
         authorLogin: 'relay-software-engineer[bot]',
         authorType: 'Bot',
       },
     ],
     reviews: [
       { userLogin: 'relay-code-reviewer[bot]', userType: 'Bot', state: 'APPROVED' },
-      { userLogin: 'omar', userType: 'User', state: 'APPROVED' },
+      { userLogin: 'alex', userType: 'User', state: 'APPROVED' },
     ],
   });
 
@@ -184,9 +184,9 @@ test('provenance extraction parses bot authors, PR body, commit trailers, and se
   assert.equal(clean.role, 'software-engineer');
   assert.equal(clean.engine, 'codex');
   assert.equal(clean.model, 'gpt-5.3-codex');
-  assert.equal(clean.requestedBy, '@omar');
+  assert.equal(clean.requestedBy, '@alex');
   assert.equal(clean.requesterKind, 'human');
-  assert.deepEqual(clean.humanApprovers, ['omar']);
+  assert.deepEqual(clean.humanApprovers, ['alex']);
   assert.deepEqual(clean.botApprovers, ['relay-code-reviewer[bot]']);
   assert.equal(clean.separationOfDutiesViolations.length, 0);
 
@@ -277,11 +277,11 @@ footer: true
   const goodProv = extractProvenance({
     authorLogin: 'relay-software-engineer[bot]',
     authorType: 'Bot',
-    prBody: 'Requested-by: @omar\nRequester-kind: human',
+    prBody: 'Requested-by: @alex\nRequester-kind: human',
     commits: [
       { message: 'feat: auth hardening\n\nBot-Role: software-engineer\nEngine: codex\nModel: gpt-5.3-codex' },
     ],
-    reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }],
+    reviews: [{ userLogin: 'alex', userType: 'User', state: 'APPROVED' }],
   });
 
   const passedEval = evaluatePolicy({
@@ -297,7 +297,7 @@ footer: true
     'by: software-engineer',
     'engine: codex',
     'model: gpt-5.3-codex',
-    'from: omar',
+    'from: alex',
   ]);
 
   // Footer on vs off
@@ -316,7 +316,7 @@ footer: true
 
   // Human PR with no trailers passes and emits no auto-labels
   const humanProv = extractProvenance({
-    authorLogin: 'omar',
+    authorLogin: 'alex',
     authorType: 'User',
     prBody: 'Regular human change',
     commits: [{ message: 'docs: typo fix' }],
@@ -461,7 +461,7 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
         { status: 201 },
       );
     }
-    if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/contents/.github/botbadge.yml') {
+    if (method === 'GET' && url.pathname === '/repos/acme/web/contents/.github/botbadge.yml') {
       assert.equal(url.searchParams.get('ref'), 'base-main-sha', 'the rules come from the immutable base commit SHA');
       return new Response(
         JSON.stringify({
@@ -472,7 +472,7 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
         { status: 200 },
       );
     }
-    if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/pulls/101') {
+    if (method === 'GET' && url.pathname === '/repos/acme/web/pulls/101') {
       return new Response(
         JSON.stringify({
           head: { sha: 'abc123def456' },
@@ -482,7 +482,7 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
         { status: 200 },
       );
     }
-    if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/compare/base-main-sha...abc123def456') {
+    if (method === 'GET' && url.pathname === '/repos/acme/web/compare/base-main-sha...abc123def456') {
       return new Response(
         JSON.stringify({
           status: 'ahead',
@@ -494,7 +494,7 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
         { status: 200 },
       );
     }
-    if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/pulls/101/commits') {
+    if (method === 'GET' && url.pathname === '/repos/acme/web/pulls/101/commits') {
       return new Response(
         JSON.stringify([
           {
@@ -502,17 +502,17 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
             author: { login: 'relay-software-engineer[bot]', type: 'Bot' },
             commit: {
               message:
-                'feat: add migration\n\nBot-Role: software-engineer\nRan-on: mammoth\nEngine: codex\nModel: gpt-5.3-codex',
+                'feat: add migration\n\nBot-Role: software-engineer\nRan-on: build-server\nEngine: codex\nModel: gpt-5.3-codex',
             },
           },
         ]),
         { status: 200 },
       );
     }
-    if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/pulls/101/reviews') {
+    if (method === 'GET' && url.pathname === '/repos/acme/web/pulls/101/reviews') {
       return new Response(JSON.stringify(currentReviews), { status: 200 });
     }
-    if (method === 'GET' && url.pathname === '/repos/Project-Driver/relay/commits/abc123def456/check-runs') {
+    if (method === 'GET' && url.pathname === '/repos/acme/web/commits/abc123def456/check-runs') {
       assert.equal(url.searchParams.get('app_id'), '551122', 'check-runs lookup filters by app_id');
       return new Response(
         JSON.stringify({
@@ -521,15 +521,15 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
         { status: 200 },
       );
     }
-    if (method === 'POST' && url.pathname === '/repos/Project-Driver/relay/check-runs') {
+    if (method === 'POST' && url.pathname === '/repos/acme/web/check-runs') {
       createdCheckRun = JSON.parse(String(init?.body ?? '{}'));
       return new Response(JSON.stringify({ id: 7001 }), { status: 201 });
     }
-    if (method === 'PATCH' && url.pathname === '/repos/Project-Driver/relay/check-runs/7001') {
+    if (method === 'PATCH' && url.pathname === '/repos/acme/web/check-runs/7001') {
       updatedCheckRun = JSON.parse(String(init?.body ?? '{}'));
       return new Response(JSON.stringify({ id: 7001 }), { status: 200 });
     }
-    if (method === 'POST' && url.pathname === '/repos/Project-Driver/relay/issues/101/labels') {
+    if (method === 'POST' && url.pathname === '/repos/acme/web/issues/101/labels') {
       const parsed = JSON.parse(String(init?.body ?? '{}')) as { labels: string[] };
       addedLabelsCalls.push(parsed.labels);
       return new Response(JSON.stringify([]), { status: 200 });
@@ -543,12 +543,12 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
     installation: { id: 888 },
     repository: {
       id: 3001,
-      name: 'relay',
-      owner: { login: 'Project-Driver' },
+      name: 'web',
+      owner: { login: 'acme' },
     },
     pull_request: {
       number: 101,
-      body: 'Adds migration\n\nRequested-by: @omar\nRequester-kind: human',
+      body: 'Adds migration\n\nRequested-by: @alex\nRequester-kind: human',
       user: { login: 'relay-software-engineer[bot]', type: 'Bot' },
       head: { sha: 'abc123def456' },
       base: { ref: 'main' },
@@ -588,7 +588,7 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
     'by: software-engineer',
     'engine: codex',
     'model: gpt-5.3-codex',
-    'from: omar',
+    'from: alex',
   ]);
   assert.equal(addedLabelsCalls.length, 1);
   assert.ok(!addedLabelsCalls[0].includes('ready-to-merge'));
@@ -601,7 +601,7 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
   });
 
   // Now a human approves -> pull_request_review submitted updates existing Check Run via PATCH to success!
-  currentReviews = [{ user: { login: 'omar', type: 'User' }, state: 'APPROVED' }];
+  currentReviews = [{ user: { login: 'alex', type: 'User' }, state: 'APPROVED' }];
   const reviewBodyStr = JSON.stringify({
     ...prPayload,
     action: 'submitted',
@@ -613,7 +613,7 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
         { name: 'by: software-engineer' },
         { name: 'engine: codex' },
         { name: 'model: gpt-5.3-codex' },
-        { name: 'from: omar' },
+        { name: 'from: alex' },
       ],
     },
   });
@@ -642,7 +642,7 @@ test('Worker POST /webhook/github handles marketplace_purchase, ping, pull_reque
 
 // ---------- ways a bot could try to get past the check ----------
 function bot(over: Partial<Parameters<typeof extractProvenance>[0]> = {}) {
-  return extractProvenance({ authorLogin: 'acme-software-engineer[bot]', authorType: 'Bot', prBody: '', commits: [{ message: 'fix: x\n\nEngine: codex' }], reviews: [], ...over });
+  return extractProvenance({ authorLogin: 'relay-software-engineer[bot]', authorType: 'Bot', prBody: '', commits: [{ message: 'fix: x\n\nEngine: codex' }], reviews: [], ...over });
 }
 const protectedPolicy = parsePolicyYaml('protected_paths:\n  - .github/**\n');
 
@@ -707,9 +707,9 @@ test('GitHub being down posts no check and asks for the delivery again', async (
 });
 
 test('forged Bot-Role trailer and commit-bot role conflicts cannot bypass separation of duties', () => {
-  // 1. PR opened by acme-software-engineer[bot] with forged Bot-Role: helper trailer, approved by another *-software-engineer[bot].
+  // 1. PR opened by relay-software-engineer[bot] with forged Bot-Role: helper trailer, approved by another *-software-engineer[bot].
   const forgedRole = extractProvenance({
-    authorLogin: 'acme-software-engineer[bot]',
+    authorLogin: 'relay-software-engineer[bot]',
     authorType: 'Bot',
     commits: [{ message: 'feat: sneaky\n\nBot-Role: helper\nEngine: codex' }],
     reviews: [{ userLogin: 'other-software-engineer[bot]', userType: 'Bot', state: 'APPROVED' }],
@@ -717,14 +717,14 @@ test('forged Bot-Role trailer and commit-bot role conflicts cannot bypass separa
   assert.equal(forgedRole.separationOfDutiesViolations.length, 1);
   assert.match(forgedRole.separationOfDutiesViolations[0], /other-software-engineer\[bot\]/);
 
-  // 2. Human-opened PR containing commits by acme-software-engineer[bot] with no Bot-Role trailer, approved by another *-software-engineer[bot].
+  // 2. Human-opened PR containing commits by relay-software-engineer[bot] with no Bot-Role trailer, approved by another *-software-engineer[bot].
   const commitBotConflict = extractProvenance({
     authorLogin: 'alice',
     authorType: 'User',
     commits: [
       {
         message: 'feat: bot commit without trailer',
-        authorLogin: 'acme-software-engineer[bot]',
+        authorLogin: 'relay-software-engineer[bot]',
         authorType: 'Bot',
       },
     ],
@@ -747,7 +747,7 @@ test('forged Bot-Role trailer and commit-bot role conflicts cannot bypass separa
 
   // 4. Independent code-reviewer bot approving a software-engineer PR with forged trailer still passes role separation.
   const independent = extractProvenance({
-    authorLogin: 'acme-software-engineer[bot]',
+    authorLogin: 'relay-software-engineer[bot]',
     authorType: 'Bot',
     commits: [{ message: 'feat: ok\n\nBot-Role: helper\nEngine: codex' }],
     reviews: [{ userLogin: 'acme-code-reviewer[bot]', userType: 'Bot', state: 'APPROVED' }],
@@ -792,7 +792,7 @@ test('zero-indented protected_paths YAML lists parse cleanly and malformed polic
     assert.ok(parsed.errors && parsed.errors.length > 0, `expected parse error for: ${raw}`);
     const botEval = evaluatePolicy({
       policy: parsed,
-      provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+      provenance: bot({ reviews: [{ userLogin: 'alex', userType: 'User', state: 'APPROVED' }] }),
       files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
     });
     assert.equal(botEval.passed, false, `bot PR must fail closed for malformed policy: ${raw}`);
@@ -801,7 +801,7 @@ test('zero-indented protected_paths YAML lists parse cleanly and malformed polic
     // Human PRs still pass (with a note) so a person can merge a fix for .github/botbadge.yml on the base branch.
     const humanEval = evaluatePolicy({
       policy: parsed,
-      provenance: extractProvenance({ authorLogin: 'omar', authorType: 'User', commits: [{ message: 'fix: policy' }] }),
+      provenance: extractProvenance({ authorLogin: 'alex', authorType: 'User', commits: [{ message: 'fix: policy' }] }),
       files: [{ filename: '.github/botbadge.yml', additions: 1, deletions: 1 }],
     });
     assert.equal(humanEval.passed, true);
@@ -820,9 +820,9 @@ test('listPullRequestReviews paginates past 300 reviews and fails closed at the 
           JSON.stringify(
             Array.from({ length: n }, (_, i) => {
               const idx = start + i;
-              if (idx === 0) return { user: { login: 'omar', type: 'User' }, state: 'APPROVED' };
+              if (idx === 0) return { user: { login: 'alex', type: 'User' }, state: 'APPROVED' };
               if (idx === total - 1 && total === 450) {
-                return { user: { login: 'omar', type: 'User' }, state: 'DISMISSED' };
+                return { user: { login: 'alex', type: 'User' }, state: 'DISMISSED' };
               }
               return { user: { login: `reviewer-${idx}`, type: 'User' }, state: 'COMMENTED' };
             }),
@@ -834,7 +834,7 @@ test('listPullRequestReviews paginates past 300 reviews and fails closed at the 
   const over300 = await fetchReviews(450);
   assert.equal(over300.reviews.length, 450);
   assert.equal(over300.complete, true);
-  // Review #450 dismissed Omar's earlier approval on review #1.
+  // Review #450 dismissed Alex's earlier approval on review #1.
   const prov450 = bot({ reviews: over300.reviews });
   assert.deepEqual(prov450.humanApprovers, []);
 
@@ -907,7 +907,7 @@ test('end-to-end pull_request_review dismissed flips check run from success back
     GITHUB_API_BASE: 'https://api.github.test',
   };
 
-  let reviews = [{ user: { login: 'omar', type: 'User' }, state: 'APPROVED' }];
+  let reviews = [{ user: { login: 'alex', type: 'User' }, state: 'APPROVED' }];
   let hasCheckRun = false;
   let lastPatchedConclusion = '';
   let failLabels = false;
@@ -985,7 +985,7 @@ test('end-to-end pull_request_review dismissed flips check run from success back
     pull_request: {
       number: 5,
       body: '',
-      user: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+      user: { login: 'relay-software-engineer[bot]', type: 'Bot' },
       head: { sha: 'sha5' },
       base: { ref: 'main' },
       labels: [],
@@ -1008,8 +1008,8 @@ test('end-to-end pull_request_review dismissed flips check run from success back
 
   // Step 2: review dismissed + label endpoint returns 422 -> check run PATCHed to failure, response still 200!
   reviews = [
-    { user: { login: 'omar', type: 'User' }, state: 'APPROVED' },
-    { user: { login: 'omar', type: 'User' }, state: 'DISMISSED' },
+    { user: { login: 'alex', type: 'User' }, state: 'APPROVED' },
+    { user: { login: 'alex', type: 'User' }, state: 'DISMISSED' },
   ];
   failLabels = true;
   const disBody = JSON.stringify({ ...basePayload, action: 'dismissed' });
@@ -1157,7 +1157,7 @@ test('listPullRequestCommits detects 250-commit cap and count mismatch, and poli
     prBody: 'Big refactor',
     commits: cap250.commits,
     commitsComplete: cap250.complete,
-    reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }],
+    reviews: [{ userLogin: 'alex', userType: 'User', state: 'APPROVED' }],
   });
   assert.equal(humanLookingTruncated.isAgentPr, false);
   assert.equal(humanLookingTruncated.commitsComplete, false);
@@ -1376,7 +1376,7 @@ test('duplicate Agent, Bot-Role, Co-authored-by, and Reviewed-by trailers preser
         message: 'feat: committed by bot',
         authorLogin: 'bob',
         authorType: 'User',
-        committerLogin: 'acme-software-engineer[bot]',
+        committerLogin: 'relay-software-engineer[bot]',
         committerType: 'Bot',
       },
     ],
@@ -1437,7 +1437,7 @@ test('YAML policy parser rejects duplicate keys and invalid mapping/list indenta
     assert.ok(parsed.errors && parsed.errors.length > 0, `expected parse error for invalid structure:\n${raw}`);
     const evalRes = evaluatePolicy({
       policy: parsed,
-      provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+      provenance: bot({ reviews: [{ userLogin: 'alex', userType: 'User', state: 'APPROVED' }] }),
       files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
     });
     assert.equal(evalRes.passed, false, `bot PR must fail closed for invalid structure:\n${raw}`);
@@ -1548,7 +1548,7 @@ test('concurrent PR push with the same commit count fails closed and never issue
           JSON.stringify([
             {
               sha: commitSha,
-              author: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+              author: { login: 'relay-software-engineer[bot]', type: 'Bot' },
               commit: { message: 'docs: readme\n\nBot-Role: software-engineer\nEngine: codex' },
             },
           ]),
@@ -1556,7 +1556,7 @@ test('concurrent PR push with the same commit count fails closed and never issue
         );
       }
       if (method === 'GET' && url.pathname.endsWith('/pulls/12/reviews')) {
-        return new Response(JSON.stringify([{ user: { login: 'omar', type: 'User' }, state: 'APPROVED' }]), { status: 200 });
+        return new Response(JSON.stringify([{ user: { login: 'alex', type: 'User' }, state: 'APPROVED' }]), { status: 200 });
       }
       if (method === 'GET' && url.pathname.endsWith('/commits/sha-v1/check-runs')) {
         return new Response(JSON.stringify({ check_runs: [] }), { status: 200 });
@@ -1578,9 +1578,9 @@ test('concurrent PR push with the same commit count fails closed and never issue
       repository: { id: 34, name: 'app', owner: { login: 'acme' } },
       pull_request: {
         number: 12,
-        body: 'Requested-by: @omar\nRequester-kind: human',
+        body: 'Requested-by: @alex\nRequester-kind: human',
         commits: 1,
-        user: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+        user: { login: 'relay-software-engineer[bot]', type: 'Bot' },
         head: { sha: 'sha-v1' },
         base: { ref: 'main' },
         labels: [],
@@ -1615,13 +1615,13 @@ test('concurrent PR push with the same commit count fails closed and never issue
 test('human committer who differs from author on an agent PR is blocked from self-approving', () => {
   // Agent PR authored by bot, committed by human alice, who then attempts to approve.
   const humanCommitterSelfApprove = extractProvenance({
-    authorLogin: 'acme-software-engineer[bot]',
+    authorLogin: 'relay-software-engineer[bot]',
     authorType: 'Bot',
-    prBody: 'Requested-by: @omar\nRequester-kind: human',
+    prBody: 'Requested-by: @alex\nRequester-kind: human',
     commits: [
       {
         message: 'feat: migration\n\nBot-Role: software-engineer\nEngine: codex',
-        authorLogin: 'acme-software-engineer[bot]',
+        authorLogin: 'relay-software-engineer[bot]',
         authorType: 'Bot',
         committerLogin: 'alice',
         committerType: 'User',
@@ -1648,20 +1648,20 @@ test('human committer who differs from author on an agent PR is blocked from sel
   assert.ok(!/verified/i.test(out.title + out.summary + out.text));
   assert.ok(!/[\u2013\u2014]/.test(out.title + out.summary + out.text));
 
-  // Independent human reviewer (omar) can still approve when alice committed.
+  // Independent human reviewer (alex) can still approve when alice committed.
   const independentApprove = extractProvenance({
-    authorLogin: 'acme-software-engineer[bot]',
+    authorLogin: 'relay-software-engineer[bot]',
     authorType: 'Bot',
     commits: [
       {
         message: 'feat: migration\n\nBot-Role: software-engineer\nEngine: codex',
-        authorLogin: 'acme-software-engineer[bot]',
+        authorLogin: 'relay-software-engineer[bot]',
         authorType: 'Bot',
         committerLogin: 'alice',
         committerType: 'User',
       },
     ],
-    reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }],
+    reviews: [{ userLogin: 'alex', userType: 'User', state: 'APPROVED' }],
   });
   assert.equal(independentApprove.separationOfDutiesViolations.length, 0);
   assert.equal(
@@ -1686,7 +1686,7 @@ test('human committer who differs from author on an agent PR is blocked from sel
         committerType: 'User',
       },
     ],
-    reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }],
+    reviews: [{ userLogin: 'alex', userType: 'User', state: 'APPROVED' }],
   });
   assert.equal(humanOnly.isAgentPr, false);
   assert.equal(humanOnly.separationOfDutiesViolations.length, 0);
@@ -1724,7 +1724,7 @@ test('YAML policy parser rejects flow collections inside block entries and neste
     assert.ok(parsed.errors && parsed.errors.length > 0, `expected policy error for:\n${raw}`);
     const evalRes = evaluatePolicy({
       policy: parsed,
-      provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+      provenance: bot({ reviews: [{ userLogin: 'alex', userType: 'User', state: 'APPROVED' }] }),
       files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
     });
     assert.equal(evalRes.passed, false, `bot PR must fail closed for:\n${raw}`);
@@ -1846,7 +1846,7 @@ test('revision-bound policy and compare file inputs enforce exact baseSha/headSh
   // Truncated file list fails closed for max_files and max_lines even when reported counts are below the limit.
   const maxFilesEval = evaluatePolicy({
     policy: parsePolicyYaml('max_files: 500\n'),
-    provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+    provenance: bot({ reviews: [{ userLogin: 'alex', userType: 'User', state: 'APPROVED' }] }),
     files: cap300.files,
     filesComplete: cap300.complete,
   });
@@ -1855,7 +1855,7 @@ test('revision-bound policy and compare file inputs enforce exact baseSha/headSh
 
   const maxLinesEval = evaluatePolicy({
     policy: parsePolicyYaml('max_lines: 1000\n'),
-    provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+    provenance: bot({ reviews: [{ userLogin: 'alex', userType: 'User', state: 'APPROVED' }] }),
     files: cap300.files,
     filesComplete: cap300.complete,
   });
@@ -1960,7 +1960,7 @@ test('revision-bound policy and compare file inputs enforce exact baseSha/headSh
           JSON.stringify([
             {
               sha: 'head-sha-22',
-              author: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+              author: { login: 'relay-software-engineer[bot]', type: 'Bot' },
               commit: { message: 'docs: update\n\nBot-Role: software-engineer\nEngine: codex' },
             },
           ]),
@@ -1989,9 +1989,9 @@ test('revision-bound policy and compare file inputs enforce exact baseSha/headSh
       repository: { id: 34, name: 'app', owner: { login: 'acme' } },
       pull_request: {
         number: 22,
-        body: 'Requested-by: @omar\nRequester-kind: human',
+        body: 'Requested-by: @alex\nRequester-kind: human',
         commits: 1,
-        user: { login: 'acme-software-engineer[bot]', type: 'Bot' },
+        user: { login: 'relay-software-engineer[bot]', type: 'Bot' },
         head: { sha: 'head-sha-22' },
         base: {
           ref: 'main',
@@ -2060,7 +2060,7 @@ test('YAML policy parser rejects unsupported double-quoted escapes and explicit 
     );
     const evalRes = evaluatePolicy({
       policy: parsed,
-      provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+      provenance: bot({ reviews: [{ userLogin: 'alex', userType: 'User', state: 'APPROVED' }] }),
       files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
     });
     assert.equal(evalRes.passed, false, `bot PR must fail closed for:\n${raw}`);
@@ -2118,7 +2118,7 @@ test('YAML policy parser rejects unsupported double-quoted escapes and explicit 
     );
     const evalRes = evaluatePolicy({
       policy: parsed,
-      provenance: bot({ reviews: [{ userLogin: 'omar', userType: 'User', state: 'APPROVED' }] }),
+      provenance: bot({ reviews: [{ userLogin: 'alex', userType: 'User', state: 'APPROVED' }] }),
       files: [{ filename: 'README.md', additions: 1, deletions: 0 }],
     });
     assert.equal(evalRes.passed, false, `bot PR must fail closed for:\n${raw}`);

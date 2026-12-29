@@ -10,7 +10,7 @@ const pr = (n: number, login: string, title: string, created: number, merged: bo
 const pulls = [
   pr(1, 'relay-software-engineer[bot]', 'Add login page', 5, true),
   pr(2, 'relay-software-engineer[bot]', 'Fix cache', 4, true),
-  pr(3, 'omar', 'Revert "Fix cache"', 3, true),
+  pr(3, 'alex', 'Revert "Fix cache"', 3, true),
   pr(4, 'relay-software-engineer[bot]', 'Try thing', 2, false),
   pr(5, 'relay-software-engineer[bot]', 'WIP', 1, false, 'open'),
   pr(6, 'relay-code-reviewer[bot]', 'Docs', 40, true),
@@ -18,7 +18,7 @@ const pulls = [
 ];
 
 test('counts merged, closed, reverted, open and changes requested per bot in the window', () => {
-  const reviews = new Map([[1, [{ state: 'CHANGES_REQUESTED', user: { login: 'omar' } }, { state: 'APPROVED', user: { login: 'omar' } }]]]);
+  const reviews = new Map([[1, [{ state: 'CHANGES_REQUESTED', user: { login: 'alex' } }, { state: 'APPROVED', user: { login: 'alex' } }]]]);
   const cards = buildCards(pulls, reviews, new Date(d(30)));
   const eng = cards.find((c) => c.bot === 'relay-software-engineer[bot]')!;
   assert.deepEqual({ ...eng }, { bot: 'relay-software-engineer[bot]', opened: 4, merged: 1, closedUnmerged: 1, stillOpen: 1, reverted: 1, changesRequested: 1, successRate: 1 / 3 });
@@ -39,7 +39,7 @@ test('fetchReport pages through all pulls in the window and reads reviews of bot
     if (u.pathname.endsWith('/pulls') && u.searchParams.get('page') === '2') return Response.json(pulls);
     return Response.json([]);
   }) as unknown as typeof fetch;
-  const cards = await fetchReport({ repo: 'Project-Driver/relay', token: 't', fetch: f, now });
+  const cards = await fetchReport({ repo: 'acme/web', token: 't', fetch: f, now });
   assert.equal(cards.find((c) => c.bot === 'relay-code-reviewer[bot]')!.opened, 50);
   assert.equal(seen.filter((s) => s.includes('/pulls?')).length, 2);
   assert.ok(!seen.some((s) => s.includes('/pulls/1001/reviews')), 'human PR reviews not fetched');
