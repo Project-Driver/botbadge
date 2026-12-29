@@ -54,8 +54,12 @@ footer: true
 
 ## Self-Hosting on Cloudflare Workers (Free Tier)
 
+**One-click way:** bind a KV namespace as `BOTBADGE_KV`, set a `SETUP_TOKEN` secret, deploy, then open `/setup?token=<SETUP_TOKEN>`. It sends you to GitHub with the app's settings filled in; press **Create GitHub App** and the app's id, key and webhook secret are stored for you. `/setup` works once and is closed without the token. The app is private to your account unless `APP_PUBLIC="true"`.
+
+**By hand:**
+
 1. Create a GitHub App using the manifest served at `GET /manifest` (or configure the permissions and webhook events `pull_request` and `pull_request_review` manually).
-2. Convert GitHub's downloaded PKCS#1 private key (`BEGIN RSA PRIVATE KEY`) to PKCS#8 (`BEGIN PRIVATE KEY`) for Web Crypto:
+2. (Optional; GitHub's PKCS#1 key also works as is.) Convert GitHub's downloaded PKCS#1 private key (`BEGIN RSA PRIVATE KEY`) to PKCS#8 (`BEGIN PRIVATE KEY`) for Web Crypto:
 
    ```bash
    openssl pkcs8 -topk8 -inform PEM -outform PEM -nocrypt \

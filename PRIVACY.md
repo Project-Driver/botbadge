@@ -1,6 +1,6 @@
 # BotBadge privacy
 
-Last updated December 24, 2026
+Last updated December 29, 2026
 
 BotBadge has two parts. The command line tool runs on your computer and sends nothing to us. This page is about the **BotBadge GitHub App**.
 
@@ -20,7 +20,7 @@ One check on the pull request, and labels such as `by: software-engineer`. You c
 
 ## What we keep
 
-Nothing. The app has no database. It handles each message in memory and forgets it. If something fails, it logs a short error with no names, code or tokens. Our host, Cloudflare, may keep ordinary connection records for a short time.
+Nothing about your pull requests. It handles each message in memory and forgets it. If something fails, it logs a short error with no names, code or tokens. Our host, Cloudflare, may keep ordinary connection records for a short time.
 
 GitHub tells us when an account installs or removes the app. We do not sell or share that.
 
