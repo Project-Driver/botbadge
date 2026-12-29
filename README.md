@@ -6,7 +6,12 @@
 
 **Give every AI coding agent its own scoped GitHub bot identity. Local, $0, fail-closed.**
 
-BotBadge replaces shared personal tokens and anonymous commits with real, least-privilege GitHub Apps for every engineering role (`software-engineer`, `code-reviewer`, `release-engineer`). It works with any AI coding agent (Codex, Claude Code, Antigravity, Cursor, Aider, Copilot CLI, or custom scripts), on any machine, on any repository, with zero hosted private keys and zero external runtime dependencies.
+BotBadge replaces shared personal tokens and anonymous commits with real, least-privilege GitHub Apps for every engineering role (`software-engineer`, `code-reviewer`, `release-engineer`). It works with any AI coding agent (Codex, Claude Code, Antigravity, Cursor, Aider, Copilot CLI, or custom scripts), on any machine, on any repository, with your bots' keys kept on your own computer and zero external runtime dependencies.
+
+```sh
+npm install -g @botbadge/cli
+botbadge setup --product Acme --org acme
+```
 
 Learn more at [project-driver.com/botbadge](https://project-driver.com/botbadge/) | Built by [Project Driver](https://project-driver.com/)
 
