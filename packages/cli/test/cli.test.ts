@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, verify } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { appName, slugFor, ROLES } from '../src/naming.js';
-import { appJwt, github, type GitHubClient } from '../src/github.js';
+import { appJwt, github, type GitHubAppInfo, type GitHubClient } from '../src/github.js';
 import { encryptionKey } from '../src/keychain.js';
 import { locations } from '../src/paths.js';
 import { Store, withLock, type Token, type Request } from '../src/store.js';
@@ -26,6 +26,7 @@ const temp = () => mkdtempSync(path.join(os.tmpdir(), 'botbadge-test-'));
 const client = (store: Store): StoreClient => async <T>(request: Request) => await store.handle(request) as T;
 function mockApi(now: () => number, calls: unknown[][]): GitHubClient {
   return {
+    async app() { return { id: 123, slug: 'acme-software-engineer', name: 'Acme Software Engineer', client_id: 'Iv1.test', permissions: { contents: 'write', pull_requests: 'write', metadata: 'read' } }; },
     async installations() { return [12]; },
     async installation(repo) { calls.push(['installation', repo]); return 12; },
     async repositoryId(repo, _jwt, installation) { calls.push(['repo', repo, installation]); return 34; },
@@ -906,4 +907,410 @@ test('botbadge badge: generates Shields.io markdown and HTML badges for default 
   assert.throws(() => generateBadge(undefined, 'plastic'), /Invalid --style/);
   assert.throws(() => generateBadge(undefined, 'flat', 'svg'), /Invalid --format/);
   await assert.rejects(main(['badge', 'software-engineer', '--bogus', '1']), /Invalid option/);
+});
+
+test('github.app fetches GET /app with App JWT bearer token', async () => {
+  const original = globalThis.fetch;
+  const seen: { url: string; method?: string; auth?: string }[] = [];
+  globalThis.fetch = async (url, opts) => {
+    const headers = opts?.headers as Record<string, string> | undefined;
+    seen.push({ url: String(url), method: opts?.method, auth: headers?.Authorization });
+    return new Response(JSON.stringify({
+      id: 4242,
+      slug: 'acme-code-reviewer',
+      name: 'Acme Code Reviewer',
+      client_id: 'Iv1.abc123',
+      permissions: { contents: 'read', pull_requests: 'write', metadata: 'read' },
+    }));
+  };
+  try {
+    const info = await github.app('test-app-jwt');
+    assert.equal(info.id, 4242);
+    assert.equal(info.slug, 'acme-code-reviewer');
+    assert.equal(info.name, 'Acme Code Reviewer');
+    assert.equal(info.client_id, 'Iv1.abc123');
+    assert.deepEqual(seen, [{ url: 'https://api.github.com/app', method: 'GET', auth: 'Bearer test-app-jwt' }]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('botbadge import: happy path for all three roles, encrypted vault save, list/roles, and zero PEM leak', async () => {
+  const dir = temp();
+  try {
+    const store = new Store(dir, Buffer.alloc(32, 5), mockApi(Date.now, []));
+    const pkcs1Pair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const pkcs1Pem = pkcs1Pair.privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
+    const pkcs8Pair = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const pkcs8Pem = pkcs8Pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+
+    const cases: { roleKey: string; appId: number; name: string; slug: string; pemText: string; pubKey: typeof pkcs1Pair.publicKey; perms: Record<string, string> }[] = [
+      {
+        roleKey: 'software-engineer',
+        appId: 1001,
+        name: 'Acme Software Engineer',
+        slug: 'acme-software-engineer',
+        pemText: pkcs1Pem,
+        pubKey: pkcs1Pair.publicKey,
+        perms: { contents: 'write', pull_requests: 'write', metadata: 'read' },
+      },
+      {
+        roleKey: 'code-reviewer',
+        appId: 1002,
+        name: 'Acme Code Reviewer',
+        slug: 'acme-code-reviewer',
+        pemText: pkcs8Pem,
+        pubKey: pkcs8Pair.publicKey,
+        perms: { contents: 'read', pull_requests: 'write', metadata: 'read' },
+      },
+      {
+        roleKey: 'release-engineer',
+        appId: 1003,
+        name: 'Acme Release Engineer',
+        slug: 'acme-release-engineer',
+        pemText: pkcs1Pem,
+        pubKey: pkcs1Pair.publicKey,
+        perms: { contents: 'write', pull_requests: 'write', checks: 'read', statuses: 'read', metadata: 'read' },
+      },
+    ];
+
+    for (const c of cases) {
+      const keyFile = path.join(dir, `${c.roleKey}.pem`);
+      writeFileSync(keyFile, c.pemText, { mode: 0o600 });
+      const out: string[] = [];
+      const err: string[] = [];
+      const origLog = console.log;
+      const origErr = console.error;
+      let seenJwt = '';
+      console.log = (...a: unknown[]) => out.push(a.join(' '));
+      console.error = (...a: unknown[]) => err.push(a.join(' '));
+      try {
+        const code = await main(
+          ['import', c.roleKey, '--app-id', String(c.appId), '--key', keyFile, '--machine', 'Build-Server'],
+          client(store),
+          undefined,
+          async jwt => {
+            seenJwt = jwt;
+            const [headerB64, payloadB64, sigB64] = jwt.split('.');
+            const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as { iss: number };
+            assert.equal(payload.iss, c.appId);
+            assert.equal(verify('RSA-SHA256', Buffer.from(`${headerB64}.${payloadB64}`), c.pubKey, Buffer.from(sigB64, 'base64url')), true);
+            return { id: c.appId, name: c.name, slug: c.slug, client_id: `Iv1.${c.roleKey}`, permissions: c.perms };
+          },
+        );
+        assert.equal(code, 0);
+      } finally {
+        console.log = origLog;
+        console.error = origErr;
+      }
+
+      const combinedOut = out.join('\n') + '\n' + err.join('\n');
+      assert.match(out[0], new RegExp(`${c.name} \\| role=${c.roleKey} \\| machine=build-server \\| app id=${c.appId}`));
+      assert.match(out.join('\n'), /Delete the plaintext key file/i);
+      assert.equal(err.length, 0);
+      assert.equal(existsSync(keyFile), true, 'key file stays on disk without --delete-key');
+      assert.ok(!combinedOut.includes('PRIVATE KEY'));
+      assert.ok(!combinedOut.includes(seenJwt));
+      const rawAgents = readFileSync(path.join(dir, 'agents.json'), 'utf8');
+      assert.ok(!rawAgents.includes('PRIVATE KEY'));
+      for (const rec of JSON.parse(rawAgents) as { encrypted: string }[]) {
+        assert.ok(!combinedOut.includes(rec.encrypted));
+      }
+    }
+
+    const roles = await store.handle({ type: 'roles' }) as { agent: string; name: string }[];
+    assert.deepEqual(roles.map(r => r.agent).sort(), ['code-reviewer', 'release-engineer', 'software-engineer']);
+
+    const listOut: string[] = [];
+    const origLog = console.log;
+    console.log = (...a: unknown[]) => listOut.push(a.join(' '));
+    try {
+      assert.equal(await main(['list'], client(store)), 0);
+    } finally {
+      console.log = origLog;
+    }
+    assert.equal(listOut.length, 3);
+    assert.ok(listOut.some(l => l.includes('Acme Software Engineer') && l.includes('app id=1001')));
+    assert.ok(listOut.some(l => l.includes('Acme Code Reviewer') && l.includes('app id=1002')));
+    assert.ok(listOut.some(l => l.includes('Acme Release Engineer') && l.includes('app id=1003')));
+    assert.ok(!listOut.join('\n').includes('PRIVATE KEY'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('botbadge import: --delete-key removes key only on success and warns without failing if unlink throws', async () => {
+  const dir = temp();
+  try {
+    const store = new Store(dir, Buffer.alloc(32, 6), mockApi(Date.now, []));
+    const okApp: GitHubAppInfo = {
+      id: 2001,
+      name: 'Acme Code Reviewer',
+      slug: 'acme-code-reviewer',
+      client_id: 'Iv1.reviewer',
+      permissions: { contents: 'read', pull_requests: 'write', metadata: 'read' },
+    };
+
+    // 1. Failure during GitHub fetch leaves key file untouched
+    const failFetchKey = path.join(dir, 'fail-fetch.pem');
+    writeFileSync(failFetchKey, pem, { mode: 0o600 });
+    await assert.rejects(
+      main(['import', 'code-reviewer', '--app-id', '2001', '--key', failFetchKey, '--delete-key'], client(store), undefined, async () => {
+        throw new Error('GitHub request failed (401)');
+      }),
+      /GitHub request failed \(401\)/,
+    );
+    assert.equal(existsSync(failFetchKey), true, 'key must remain after GitHub failure');
+
+    // 2. Failure during permission validation leaves key file untouched
+    await assert.rejects(
+      main(['import', 'code-reviewer', '--app-id', '2001', '--key', failFetchKey, '--delete-key'], client(store), undefined, async () => ({
+        ...okApp,
+        permissions: { contents: 'write', pull_requests: 'write' },
+      })),
+      /contents/,
+    );
+    assert.equal(existsSync(failFetchKey), true, 'key must remain after validation failure');
+
+    // 3. Failure during store add leaves key file untouched
+    const failingStore: StoreClient = async <T>(req: Request) => {
+      if (req.type === 'roles') return [] as T;
+      throw new Error('vault write failed');
+    };
+    await assert.rejects(
+      main(['import', 'code-reviewer', '--app-id', '2001', '--key', failFetchKey, '--delete-key'], failingStore, undefined, async () => okApp),
+      /vault write failed/,
+    );
+    assert.equal(existsSync(failFetchKey), true, 'key must remain after store failure');
+
+    // 4. Success with --delete-key deletes the key file on disk
+    const out: string[] = [];
+    const err: string[] = [];
+    const origLog = console.log;
+    const origErr = console.error;
+    console.log = (...a: unknown[]) => out.push(a.join(' '));
+    console.error = (...a: unknown[]) => err.push(a.join(' '));
+    try {
+      const code = await main(
+        ['import', 'code-reviewer', '--app-id', '2001', '--key', failFetchKey, '--machine', 'build-server', '--delete-key'],
+        client(store),
+        undefined,
+        async () => okApp,
+      );
+      assert.equal(code, 0);
+    } finally {
+      console.log = origLog;
+      console.error = origErr;
+    }
+    assert.equal(existsSync(failFetchKey), false, 'key must be deleted after successful save');
+    assert.equal(err.length, 0);
+    assert.doesNotMatch(out.join('\n'), /Delete the plaintext key file/i);
+
+    // 5. Unlink failure warns clearly on stderr without failing the import
+    const stuckKey = path.join(dir, 'stuck.pem');
+    writeFileSync(stuckKey, pem, { mode: 0o600 });
+    const warnOut: string[] = [];
+    const warnErr: string[] = [];
+    console.log = (...a: unknown[]) => warnOut.push(a.join(' '));
+    console.error = (...a: unknown[]) => warnErr.push(a.join(' '));
+    try {
+      const code = await main(
+        ['import', 'software-engineer', '--app-id', '2002', '--key', stuckKey, '--machine', 'build-server', '--delete-key'],
+        client(store),
+        undefined,
+        async () => ({
+          id: 2002,
+          name: 'Acme Software Engineer',
+          slug: 'acme-software-engineer',
+          client_id: 'Iv1.eng',
+          permissions: { contents: 'write', pull_requests: 'write' },
+        }),
+        () => { throw new Error('EACCES: permission denied'); },
+      );
+      assert.equal(code, 0);
+    } finally {
+      console.log = origLog;
+      console.error = origErr;
+    }
+    assert.equal(existsSync(stuckKey), true);
+    assert.match(warnErr.join('\n'), /saved in BotBadge's vault.*could not be deleted.*Delete it manually/i);
+    assert.ok(!warnErr.join('\n').includes('PRIVATE KEY'));
+    const savedRoles = await store.handle({ type: 'roles' }) as { agent: string }[];
+    assert.ok(savedRoles.some(r => r.agent === 'software-engineer'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('botbadge import: rejects invalid inputs, bad keys, already-configured role, bad metadata, and permission violations', async () => {
+  const dir = temp();
+  try {
+    const store = new Store(dir, Buffer.alloc(32, 7), mockApi(Date.now, []));
+    const validKey = path.join(dir, 'valid.pem');
+    writeFileSync(validKey, pem, { mode: 0o600 });
+    const neverApp = async (): Promise<GitHubAppInfo> => assert.fail('must not call GitHub');
+
+    // Missing or invalid role
+    await assert.rejects(main(['import'], client(store), undefined, neverApp), /Usage: botbadge import/);
+    await assert.rejects(main(['import', '--app-id', '123', '--key', validKey], client(store), undefined, neverApp), /Usage: botbadge import/);
+    await assert.rejects(main(['import', 'unknown-role', '--app-id', '123', '--key', validKey], client(store), undefined, neverApp), /Unknown role 'unknown-role'/);
+    await assert.rejects(main(['import', 'toString', '--app-id', '123', '--key', validKey], client(store), undefined, neverApp), /Unknown role/);
+
+    // Invalid or missing --app-id
+    await assert.rejects(main(['import', 'software-engineer', '--key', validKey], client(store), undefined, neverApp), /--app-id/);
+    for (const badId of ['0', '-1', '1.5', 'abc', '0123', '9007199254740993']) {
+      await assert.rejects(main(['import', 'software-engineer', '--app-id', badId, '--key', validKey], client(store), undefined, neverApp), /--app-id/, badId);
+    }
+
+    // Missing --key or unknown/duplicate options
+    await assert.rejects(main(['import', 'software-engineer', '--app-id', '123'], client(store), undefined, neverApp), /--key/);
+    await assert.rejects(main(['import', 'software-engineer', '--app-id', '123', '--key', validKey, '--bogus', '1'], client(store), undefined, neverApp), /Invalid option/);
+    await assert.rejects(main(['import', 'software-engineer', '--app-id', '123', '--key', validKey, '--delete-key', '--delete-key'], client(store), undefined, neverApp), /Invalid option/);
+
+    // Bad --key files: missing, directory, empty, oversized, invalid PEM, public key, non-RSA private key
+    await assert.rejects(main(['import', 'software-engineer', '--app-id', '123', '--key', path.join(dir, 'missing.pem')], client(store), undefined, neverApp), /not found/i);
+    const subDir = path.join(dir, 'subdir');
+    mkdirSync(subDir);
+    await assert.rejects(main(['import', 'software-engineer', '--app-id', '123', '--key', subDir], client(store), undefined, neverApp), /regular file/i);
+
+    const emptyKey = path.join(dir, 'empty.pem');
+    writeFileSync(emptyKey, '');
+    await assert.rejects(main(['import', 'software-engineer', '--app-id', '123', '--key', emptyKey], client(store), undefined, neverApp), /empty/i);
+
+    const hugeKey = path.join(dir, 'huge.pem');
+    writeFileSync(hugeKey, 'x'.repeat(65 * 1024));
+    await assert.rejects(main(['import', 'software-engineer', '--app-id', '123', '--key', hugeKey], client(store), undefined, neverApp), /too large/i);
+
+    const bogusKey = path.join(dir, 'bogus.pem');
+    const secretSentinel = 'SECRET-SENTINEL-NEVER-PRINT';
+    writeFileSync(bogusKey, `-----BEGIN RSA PRIVATE KEY-----\n${secretSentinel}\n-----END RSA PRIVATE KEY-----\n`);
+    await assert.rejects(
+      main(['import', 'software-engineer', '--app-id', '123', '--key', bogusKey], client(store), undefined, neverApp),
+      err => {
+        assert.match((err as Error).message, /Invalid private key/i);
+        assert.ok(!(err as Error).message.includes(secretSentinel), 'error must never leak key contents');
+        return true;
+      },
+    );
+
+    const edPair = generateKeyPairSync('ed25519');
+    const edKey = path.join(dir, 'ed25519.pem');
+    writeFileSync(edKey, edPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
+    await assert.rejects(main(['import', 'software-engineer', '--app-id', '123', '--key', edKey], client(store), undefined, neverApp), /RSA private key/i);
+
+    const ecPair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const ecKey = path.join(dir, 'ec.pem');
+    writeFileSync(ecKey, ecPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
+    await assert.rejects(main(['import', 'software-engineer', '--app-id', '123', '--key', ecKey], client(store), undefined, neverApp), /RSA private key/i);
+
+    const pubKeyFile = path.join(dir, 'pub.pem');
+    writeFileSync(pubKeyFile, generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'pem' }).toString());
+    await assert.rejects(main(['import', 'software-engineer', '--app-id', '123', '--key', pubKeyFile], client(store), undefined, neverApp), /Invalid private key/i);
+
+    // Already-configured role refuses BEFORE reading key file or calling GitHub
+    await store.handle({
+      type: 'add',
+      agent: 'code-reviewer',
+      machine: 'build-server',
+      name: 'Acme Code Reviewer',
+      manifest: { appId: 500, slug: 'acme-code-reviewer', clientId: 'Iv1.existing', pem },
+    });
+    await assert.rejects(
+      main(['import', 'code-reviewer', '--app-id', '501', '--key', path.join(dir, 'does-not-exist.pem')], client(store), undefined, neverApp),
+      /code-reviewer is already set up as "Acme Code Reviewer"\. Run botbadge remove code-reviewer first\./,
+    );
+
+    // Metadata validation failures
+    const baseEng: GitHubAppInfo = {
+      id: 3001,
+      name: 'Acme Software Engineer',
+      slug: 'acme-software-engineer',
+      client_id: 'Iv1.eng',
+      permissions: { contents: 'write', pull_requests: 'write', metadata: 'read' },
+    };
+
+    // Mismatched app.id
+    await assert.rejects(
+      main(['import', 'software-engineer', '--app-id', '3001', '--key', validKey], client(store), undefined, async () => ({ ...baseEng, id: 9999 })),
+      /does not match --app-id 3001/,
+    );
+    // Invalid app names
+    for (const badName of ['', '   ', 'acme software engineer', 'Acme Bot', 'A' + 'a'.repeat(34)]) {
+      await assert.rejects(
+        main(['import', 'software-engineer', '--app-id', '3001', '--key', validKey], client(store), undefined, async () => ({ ...baseEng, name: badName, slug: slugFor(badName || 'x') })),
+        /missing a valid name|capitalize|bot|34/,
+        badName,
+      );
+    }
+    // Mismatched slug
+    await assert.rejects(
+      main(['import', 'software-engineer', '--app-id', '3001', '--key', validKey], client(store), undefined, async () => ({ ...baseEng, slug: 'wrong-slug' })),
+      /slug "wrong-slug" does not match expected slug "acme-software-engineer"/,
+    );
+    // Missing client_id
+    for (const badClient of ['', '   ', undefined as unknown as string]) {
+      await assert.rejects(
+        main(['import', 'software-engineer', '--app-id', '3001', '--key', validKey], client(store), undefined, async () => ({ ...baseEng, client_id: badClient })),
+        /missing client_id/,
+      );
+    }
+
+    // Permission boundary failures
+    // Missing permissions object
+    await assert.rejects(
+      main(['import', 'software-engineer', '--app-id', '3001', '--key', validKey], client(store), undefined, async () => ({ ...baseEng, permissions: undefined })),
+      /missing permissions/,
+    );
+    // Missing required permission on release-engineer
+    await assert.rejects(
+      main(['import', 'release-engineer', '--app-id', '3002', '--key', validKey], client(store), undefined, async () => ({
+        id: 3002,
+        name: 'Acme Release Engineer',
+        slug: 'acme-release-engineer',
+        client_id: 'Iv1.rel',
+        permissions: { contents: 'write', pull_requests: 'write', checks: 'read' },
+      })),
+      /statuses must be "read"/,
+    );
+    // Wrong level on required permission
+    await assert.rejects(
+      main(['import', 'software-engineer', '--app-id', '3001', '--key', validKey], client(store), undefined, async () => ({
+        ...baseEng,
+        permissions: { contents: 'read', pull_requests: 'write' },
+      })),
+      /contents must be "write" \(got "read"\)/,
+    );
+    // code-reviewer with contents: write
+    await store.handle({ type: 'remove', agent: 'code-reviewer' });
+    await assert.rejects(
+      main(['import', 'code-reviewer', '--app-id', '3003', '--key', validKey], client(store), undefined, async () => ({
+        id: 3003,
+        name: 'Acme Code Reviewer',
+        slug: 'acme-code-reviewer',
+        client_id: 'Iv1.rev',
+        permissions: { contents: 'write', pull_requests: 'write' },
+      })),
+      /contents is "write".*code-reviewer/,
+    );
+    // Dangerous elevated permissions (workflows: write, administration: write) refused for EVERY role
+    for (const roleKey of Object.keys(ROLES)) {
+      const name = appName('Acme', roleKey);
+      const basePerms = { ...ROLES[roleKey].permissions, metadata: 'read' };
+      for (const forbidden of ['workflows', 'administration'] as const) {
+        await assert.rejects(
+          main(['import', roleKey, '--app-id', '3004', '--key', validKey], client(store), undefined, async () => ({
+            id: 3004,
+            name,
+            slug: slugFor(name),
+            client_id: 'Iv1.elevated',
+            permissions: { ...basePerms, [forbidden]: 'write' },
+          })),
+          new RegExp(`${forbidden}: "write" is forbidden`),
+          `${roleKey} with ${forbidden}: write`,
+        );
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

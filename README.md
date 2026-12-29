@@ -87,6 +87,20 @@ Default fixed least-privilege role matrix:
 | `code-reviewer` | `<Product> Code Reviewer` | `contents: read`, `pull_requests: write` (cannot push) |
 | `release-engineer` | `<Product> Release Engineer` | `contents: write`, `pull_requests: write`, `checks: read`, `statuses: read` |
 
+#### Importing an existing GitHub App (`botbadge import`)
+
+If you already created a GitHub App on GitHub (or are adding an existing role bot to a second workstation such as a `build-server`), import its App ID and downloaded `.pem` private key directly into BotBadge's encrypted vault:
+
+```bash
+botbadge import code-reviewer \
+  --app-id 123456 \
+  --key ./acme-code-reviewer.private-key.pem \
+  --machine build-server \
+  --delete-key
+```
+
+`botbadge import` signs a short-lived App JWT locally, fetches the app's metadata from `GET /app`, verifies its ID, display name, slug, `client_id`, and exact least-privilege role permissions (refusing elevated access such as `contents: write` on `code-reviewer`, or `workflows: write` / `administration: write` on any role), and encrypts the key in your local vault. Pass `--delete-key` to delete the plaintext `.pem` file automatically once the bot is safely stored; without `--delete-key`, remove the `.pem` file manually afterward.
+
 ### 3. Run any AI agent or command as a scoped bot
 
 ```bash
