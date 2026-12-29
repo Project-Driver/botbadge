@@ -366,12 +366,28 @@ test('Worker endpoints: GET /, GET /health, GET /manifest, and invalid webhook s
     assert.ok(!html.includes('github.com/Project-Driver/botbadge'));
   }
 
+  // GET /installed (where GitHub sends people after they install)
+  const installedRes = await handleRequest(
+    new Request('https://botbadge.example.com/installed?installation_id=1&setup_action=install'),
+    env,
+  );
+  assert.equal(installedRes.status, 200);
+  const installedHtml = await installedRes.text();
+  assert.ok(installedHtml.includes('BotBadge is installed'));
+  assert.ok(installedHtml.includes('npx botbadge setup'));
+  const updatedRes = await handleRequest(
+    new Request('https://botbadge.example.com/installed?setup_action=update'),
+    env,
+  );
+  assert.ok((await updatedRes.text()).includes('settings are saved'));
+
   // GET /manifest
   const manifestRes = await handleRequest(new Request('https://botbadge.example.com/manifest'), env);
   assert.equal(manifestRes.status, 200);
   const manifest = (await manifestRes.json()) as {
     default_permissions: Record<string, string>;
     hook_attributes: { url: string };
+    setup_url: string;
   };
   assert.deepEqual(manifest.default_permissions, {
     metadata: 'read',
@@ -382,6 +398,7 @@ test('Worker endpoints: GET /, GET /health, GET /manifest, and invalid webhook s
   });
   assert.notEqual(manifest.default_permissions.contents, 'write');
   assert.equal(manifest.hook_attributes.url, 'https://botbadge.example.com/webhook/github');
+  assert.equal(manifest.setup_url, 'https://botbadge.example.com/installed');
   assert.deepEqual(buildAppManifest('https://botbadge.example.com'), manifest);
 
   // Invalid signature -> 401
