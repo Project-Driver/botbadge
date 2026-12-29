@@ -113,9 +113,9 @@ test('refuses to run in a repo whose own config could carry a human credential',
     git(['config', 'http.https://github.com/.extraHeader', 'AUTHORIZATION: basic human']);
     await assert.rejects(runBot('software-engineer', 'acme/web', ['x'], ask, never, dir), /extraHeader/);
     git(['config', '--unset', 'http.https://github.com/.extraHeader']);
-    git(['remote', 'add', 'origin', 'https://human:ghp_secret@github.com/pd/relay.git']);
+    git(['remote', 'add', 'origin', 'https://human:ghp_secret@github.com/acme/web.git']);
     await assert.rejects(runBot('software-engineer', 'acme/web', ['x'], ask, never, dir), /embedded/);
-    git(['remote', 'set-url', 'origin', 'git@github.com:pd/relay.git']);
+    git(['remote', 'set-url', 'origin', 'git@github.com:acme/web.git']);
     git(['config', 'url.https://human:ghp_secret@github.com/.pushInsteadOf', 'https://github.com/']);
     await assert.rejects(runBot('software-engineer', 'acme/web', ['x'], ask, never, dir), /embedded/);
     git(['config', '--remove-section', 'url.https://human:ghp_secret@github.com/']);
@@ -142,7 +142,7 @@ test('scope, cache and refresh at 50 minutes with fake clock', async () => {
     await store.handle(registration);
     const first = await store.handle(tokenRequest) as Token;
     assert.equal(first.botUserId, 456);
-    assert.deepEqual(calls, [['installation','acme/web'], ['repo','pd/relay',12], ['token',12,34,engineerAccess], ['user', registration.manifest.slug]]);
+    assert.deepEqual(calls, [['installation','acme/web'], ['repo','acme/web',12], ['token',12,34,engineerAccess], ['user', registration.manifest.slug]]);
     time += 49 * 60000;
     assert.deepEqual(await store.handle(tokenRequest), first);
     time += 60000;
@@ -400,8 +400,8 @@ test('keychain interface and fallback key file warning and permissions', () => {
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 test('GitHub remote parsing supports HTTPS and both SSH forms', () => {
-  for (const remote of ['https://github.com/PD/Relay.git','git@github.com:PD/Relay.git','ssh://git@github.com/PD/Relay.git']) assert.equal(repoFromRemote(remote),'acme/web');
-  assert.throws(()=>repoFromRemote('https://evil.com/PD/Relay'),/Cannot resolve/);
+  for (const remote of ['https://github.com/Acme/Web.git','git@github.com:Acme/Web.git','ssh://git@github.com/Acme/Web.git']) assert.equal(repoFromRemote(remote),'acme/web');
+  assert.throws(()=>repoFromRemote('https://evil.com/Acme/Web'),/Cannot resolve/);
 });
 test('full provenance trailers written into real git commits; blank optionals omitted', () => {
   const dir = temp();
