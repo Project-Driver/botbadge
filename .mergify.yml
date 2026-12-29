@@ -1,0 +1,46 @@
+queue_rules:
+  - name: default
+    queue_conditions:
+      - base=main
+      - -draft
+      - -conflict
+      - -label=omar-hold
+      - check-success=mammoth/clean-check
+      - or:
+          - -author=dependabot[bot]
+          - label=approved-bump
+          - 'title~=^Bump .+ from (\d+)\.\d+\.\d+ to \1\.\d+\.\d+'
+          - and:
+              - 'body~=Updates `[^`]+` from (\d+)\.\d+\.\d+ to \1\.\d+\.\d+'
+              - '-body~=Updates `[^`]+` from (\d+)\.\d+\.\d+ to (?!\1\.)\d+\.\d+\.\d+'
+    merge_conditions:
+      - check-success=mammoth/clean-check
+    merge_method: merge
+    checks_timeout: 20 minutes
+    max_checks_retries: 0
+
+merge_queue:
+  mode: serial
+  max_parallel_checks: 1
+
+merge_protections_settings:
+  auto_merge_conditions:
+    - base=main
+    - -draft
+    - -conflict
+    - -label=omar-hold
+    - check-success=mammoth/clean-check
+    - or:
+        - -author=dependabot[bot]
+        - label=approved-bump
+        - 'title~=^Bump .+ from (\d+)\.\d+\.\d+ to \1\.\d+\.\d+'
+        - and:
+            - 'body~=Updates `[^`]+` from (\d+)\.\d+\.\d+ to \1\.\d+\.\d+'
+            - '-body~=Updates `[^`]+` from (\d+)\.\d+\.\d+ to (?!\1\.)\d+\.\d+\.\d+'
+
+conflict_resolvers:
+  - auto: true
+  - paths:
+      - .github/**
+      - .mergify.yml
+    strategy: manual
