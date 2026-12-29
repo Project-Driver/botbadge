@@ -24,7 +24,8 @@ test('counts merged, closed, reverted, open and changes requested per bot in the
   assert.deepEqual({ ...eng }, { bot: 'relay-software-engineer[bot]', opened: 4, merged: 1, closedUnmerged: 1, stillOpen: 1, reverted: 1, changesRequested: 1, successRate: 1 / 3 });
   assert.ok(!cards.some((c) => c.bot === 'relay-code-reviewer[bot]'), 'outside the window');
   assert.ok(cards.some((c) => c.bot === 'dependabot[bot]'));
-  assert.match(formatCards(cards), /relay-software-engineer\[bot\]\s+4\s+1\s+1\s+1\s+1\s+33%/);
+  assert.match(formatCards(cards), /Bot\s+Opened\s+Open\s+Merged\s+Closed\s+Reverted\s+Changes asked\s+Success/);
+  assert.match(formatCards(cards), /relay-software-engineer\[bot\]\s+4\s+1\s+1\s+1\s+1\s+1\s+33%/);
   assert.equal(formatCards([]), 'No bot pull requests in the last 30 days.');
 });
 
@@ -43,4 +44,5 @@ test('fetchReport pages through all pulls in the window and reads reviews of bot
   assert.equal(seen.filter((s) => s.includes('/pulls?')).length, 2);
   assert.ok(!seen.some((s) => s.includes('/pulls/1001/reviews')), 'human PR reviews not fetched');
   await assert.rejects(fetchReport({ repo: 'bad', token: 't', fetch: f }));
+  await assert.rejects(fetchReport({ repo: 'owner/.', token: 't', fetch: f }));
 });
