@@ -1,7 +1,6 @@
 {
   "name": "@botbadge/cli",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -19,6 +18,44 @@
     "typescript": "^5.9.0"
   },
   "dependencies": {
-    "@botbadge/onboard": "workspace:*"
+    "@botbadge/onboard": "workspace:^"
+  },
+  "description": "BotBadge CLI and library: give each AI coding agent its own least-privilege GitHub App identity, with one-hour single-repo tokens, commit provenance and a pause switch.",
+  "main": "dist/lib.js",
+  "types": "dist/lib.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/lib.d.ts",
+      "import": "./dist/lib.js"
+    }
+  },
+  "files": [
+    "dist/*.js",
+    "dist/*.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "author": "Project Driver LLC (https://project-driver.com)",
+  "homepage": "https://project-driver.com/botbadge/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Project-Driver/botbadge.git",
+    "directory": "packages/cli"
+  },
+  "bugs": {
+    "email": "operations@project-driver.com"
+  },
+  "keywords": [
+    "github-app",
+    "ai-agents",
+    "bot-identity",
+    "provenance",
+    "codex",
+    "claude-code",
+    "cursor",
+    "least-privilege"
+  ],
+  "publishConfig": {
+    "access": "public"
   }
 }

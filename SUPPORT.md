@@ -1,6 +1,8 @@
 # BotBadge support
 
 - **Something is broken, you have an idea, or you found a security problem:** write to operations@project-driver.com. Leave out tokens and private code.
+- **Phone:** (754) 315-4467, Project Driver, Fort Lauderdale, Florida.
+- **Website:** https://project-driver.com/botbadge/
 
 ## Common questions
 

@@ -1,8 +1,7 @@
 {
   "name": "@botbadge/onboard",
-  "version": "0.0.0",
-  "private": true,
-  "description": "Local GitHub App manifest onboarding flow for BotBadge (zero runtime deps).",
+  "version": "0.1.0",
+  "description": "GitHub App manifest onboarding for BotBadge: a local 127.0.0.1 callback that creates a GitHub App and keeps its key on your machine. Zero runtime dependencies.",
   "license": "MIT",
   "type": "module",
   "engines": {
@@ -23,5 +22,34 @@
   "devDependencies": {
     "@types/node": "^20.19.0",
     "typescript": "^5.9.0"
+  },
+  "files": [
+    "dist/*.js",
+    "dist/*.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "author": "Project Driver LLC (https://project-driver.com)",
+  "homepage": "https://project-driver.com/botbadge/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Project-Driver/botbadge.git",
+    "directory": "packages/onboard"
+  },
+  "bugs": {
+    "email": "operations@project-driver.com"
+  },
+  "keywords": [
+    "github-app",
+    "ai-agents",
+    "bot-identity",
+    "provenance",
+    "codex",
+    "claude-code",
+    "cursor",
+    "least-privilege"
+  ],
+  "publishConfig": {
+    "access": "public"
   }
 }
