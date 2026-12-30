@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>BotBadge pictures</title>
+<!-- Every picture in docs/images and docs/listing. make.mjs opens this page and calls show(name, words). -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,500&family=IBM+Plex+Mono:wght@400;500;600&family=Public+Sans:wght@400;600;700&display=block">
+<style>
+* { box-sizing: border-box; margin: 0; }
+body { font: 400 24px/1.45 "Public Sans", sans-serif; color: #cddde6; }
+#stage { position: relative; overflow: hidden; isolation: isolate; }
+.navy { background: radial-gradient(52% 78% at var(--x, 76%) 46%, #0d4a55, #0a2e42 50%, transparent 82%), linear-gradient(170deg, #050a18, #071a30 58%, #050a18); }
+.navy::before { content: ""; position: absolute; inset: 0; z-index: -1; opacity: .5;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='68' height='117.8' viewBox='0 0 34 58.89'%3E%3Cpath d='M17 0v9.81L0 19.63v19.63l17 9.82v9.81M17 9.81l17 9.82v19.63l-17 9.82' fill='none' stroke='%235eead4' stroke-opacity='.2' stroke-width='.6'/%3E%3C/svg%3E");
+  mask: radial-gradient(60% 90% at var(--x, 76%) 46%, #000, transparent); }
+h1 { font: 600 var(--h, 112px)/1.03 Fraunces, serif; letter-spacing: -.03em; color: #fff; }
+h1 em { font-weight: 500; color: #5eead4; }
+code, .mono { font-family: "IBM Plex Mono", monospace; }
+.brand { display: flex; align-items: center; gap: .5em; font: 600 var(--b, 40px)/1 Fraunces, serif; color: #fff; }
+.brand img { width: 1.35em; }
+
+/* The page's shield with its badge. Sized by --w. */
+.shield { position: absolute; width: var(--w); aspect-ratio: 440 / 584; font-size: calc(var(--w) / 440); }
+.shield > img { position: absolute; inset: 0; width: 100%; }
+.shield::before { content: ""; position: absolute; inset: -14% -30%; background: radial-gradient(closest-side, #2dd4bf55, #2dd4bf18 58%, transparent); }
+.face { position: absolute; inset: 14% 8% 20%; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.hex { width: 104em; height: 116em; display: grid; place-items: center; background: linear-gradient(160deg, #99f6e4, #14b8a6 58%, #0d7d77); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+.hex svg { width: 58em; }
+.face b { margin-top: 14em; font: 600 1em/1.08 Fraunces, serif; color: #fff; }
+.face b span { font-size: 41em; letter-spacing: -.02em; }
+.face code { margin-top: 16em; color: #d5fbf4; }
+.face code span { display: inline-block; font-size: 17.5em; font-weight: 500; padding: .45em .7em; border: 1px solid #5eead488; border-radius: .5em; background: #04111f; white-space: nowrap; }
+
+.face p span { display: inline-block; margin: 0 .25em; font: 500 15.5em/1 "IBM Plex Mono", monospace; padding: .5em .6em; border-radius: .4em; background: #5eead422; color: #d5fbf4; white-space: nowrap; }
+.face p { margin-top: 12em; line-height: 1; }
+
+/* Report: the check's own words, set in two columns so they stay readable when GitHub shrinks the picture */
+.report { padding: 52px 56px; }
+.report h1 { margin-top: 24px; }
+.card { position: absolute; left: 56px; right: 56px; top: 246px; bottom: 48px; padding: 28px 36px; border-radius: 18px; background: #0b1b33; border: 1.5px solid #5eead455; box-shadow: 0 30px 70px -30px #000; }
+.card > header { display: flex; align-items: center; gap: 16px; padding-bottom: 20px; border-bottom: 1.5px solid #5eead433; font-weight: 700; font-size: 29px; color: #fff; }
+.card > header i { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: #34d399; color: #04211a; font: 700 25px/1 "Public Sans"; }
+.card.stop > header i { background: #ff9a9a; color: #3b0a12; }
+.cols { display: grid; grid-template-columns: 1.18fr 1fr; gap: 0 48px; padding-top: 20px; font-size: 21px; line-height: 1.38; }
+.cols h3 { font-size: 22px; color: #5eead4; margin-bottom: 6px; }
+.cols h3:not(:first-child) { margin-top: 18px; }
+.card.stop .needs { color: #ff9a9a; }
+.cols p { font-size: 18px; color: #a9c1cd; margin-bottom: 4px; }
+.cols li { margin-left: 22px; color: #fff; }
+.cols table { width: 100%; border-collapse: collapse; }
+.cols td { padding: 7px 0; border-bottom: 1px solid #5eead422; color: #fff; }
+.cols td:first-child { width: 132px; color: #a9c1cd; }
+.cols code { font-size: .88em; padding: .1em .35em; border-radius: 5px; background: #2dd4bf22; color: #d5fbf4; white-space: nowrap; }
+.cols .foot { position: absolute; left: 36px; bottom: 20px; margin: 0; }
+.cols a { color: #5eead4; }
+
+/* Terminal */
+.term { position: absolute; inset: 44px 48px; border-radius: 22px; overflow: hidden; background: #050e1d; border: 1.5px solid #5eead455; box-shadow: 0 40px 90px -34px #000; }
+.bar { display: flex; align-items: center; gap: 13px; height: 64px; padding: 0 28px; background: #0c1e36; border-bottom: 1.5px solid #5eead426; font: 500 22px/1 "IBM Plex Mono", monospace; color: #a9c6d3; }
+.bar i { width: 16px; height: 16px; border-radius: 50%; background: #2b5470; }
+.bar i:first-child { background: #2dd4bf; }
+.bar span { margin-left: 12px; }
+.term pre { padding: 26px 32px; font: 400 24px/1.42 "IBM Plex Mono", monospace; color: #cfe0ea; white-space: pre-wrap; overflow-wrap: anywhere; }
+.term u { text-decoration: none; color: #34d399; }
+.term b { font-weight: 500; color: #5eead4; }
+.term strong { font-weight: 600; color: #fff; }
+.term s { text-decoration: none; color: #ff9a9a; }
+</style>
+<div id="stage"></div>
+<script>
+const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const brand = '<div class="brand"><img src="../../docs/images/logo.svg" alt="">BotBadge</div>';
+const shield = (style, name = true) => `<div class="shield" style="${style}"><img src="../../docs/images/shield.svg" alt=""><div class="face"${name ? '' : ' style="justify-content:center;padding-bottom:20%"'}>
+  <div class="hex"${name ? '' : ' style="zoom:1.9"'}><svg viewBox="0 0 24 24" fill="none" stroke="#04222c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/></svg></div>
+  ${name ? '<b><span>Acme Software<br>Engineer</span></b><code><span>acme-software-engineer[bot]</span></code><p><span>contents: write</span></p><p style="margin-top:7em"><span>pull_requests: write</span></p>' : ''}</div></div>`;
+
+// The small part of Markdown the check uses. Text is escaped first and never reworded.
+function markdown(source) {
+  const inline = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a>$1</a>');
+  return source.split('\n').map((l) => {
+    if (l.startsWith('### ')) return `<h3${l.includes('attention') ? ' class="needs"' : ''}>${inline(l.slice(4))}</h3>`;
+    if (l.startsWith('- ')) return `<li>${inline(l.slice(2))}</li>`;
+    if (/^\| (\||-)/.test(l)) return '';
+    if (l.startsWith('|')) return `<table><tr>${l.slice(2, -2).split(' | ').map((c) => `<td>${inline(c)}</td>`).join('')}</tr></table>`;
+    return l && `<p${l.startsWith('[') ? ' class="foot"' : ''}>${inline(l)}</p>`;
+  }).join('');
+}
+
+const headlines = {
+  pass: 'Know which bot <em>made it.</em>',
+  protected: 'Protect the files <em>that matter.</em>',
+  'self-approval': 'No bot approves <em>its own work.</em>',
+};
+const slogan = 'Give every AI<br>agent its <em>own<br>GitHub badge.</em>';
+
+const pictures = {
+  hero: () => [1600, 800, 'navy', `<div style="position:absolute;left:84px;top:72px">${brand}<h1 style="margin-top:84px;--h:124px">${slogan}</h1></div>${shield('--w:500px;right:140px;top:66px')}`],
+  social: () => [1280, 640, 'navy', `<div style="position:absolute;left:72px;top:64px">${brand}<h1 style="margin-top:62px;--h:96px">${slogan}</h1></div>${shield('--w:392px;right:104px;top:60px')}`],
+  feature: () => [965, 482, 'navy', shield('--w:300px;right:44px;top:46px', false)],
+  logo: () => [400, 400, '', '<img src="../../docs/images/logo.svg" width="400" height="400" alt="">'],
+  report: ({ which, title, summary, passed }) => {
+    const [left, right] = summary.split('\n### What the commits say');
+    return [1280, 800, 'navy report', `${brand}<h1 style="--h:76px">${headlines[which]}</h1>
+      <div class="card ${passed ? '' : 'stop'}"><header><i>${passed ? '✓' : '!'}</i>${esc(title)}</header>
+      <div class="cols"><div>${markdown(left)}</div><div>${markdown('### What the commits say' + right)}</div></div></div>`];
+  },
+  terminal: ({ steps }) => {
+    const colour = (t) => esc(t).replace(/acme-software-engineer\[bot\](?= &lt;)|(?:Bot-Role|Ran-on|Engine|Requested-by): .+/g, '<strong>$&</strong>').replace(/(?:botbadge: )?Acme Software Engineer(?: is|:) paused\./g, '<s>$&</s>');
+    return [1600, 1050, 'navy', `<div class="term"><div class="bar"><i></i><i></i><i></i><span>dev@laptop: ~/web</span></div><pre>${
+      steps.map((s) => `<u>$</u> <b>${esc(s.command)}</b>\n${s.output ? colour(s.output) + '\n' : ''}`).join('\n')}</pre></div>`];
+  },
+};
+
+async function show(name, words) {
+  const [width, height, look, html] = pictures[name](words ?? {});
+  const stage = document.getElementById('stage');
+  stage.className = look;
+  stage.style.cssText = `width:${width}px;height:${height}px;${name === 'report' ? '--x:86%' : ''}`;
+  stage.innerHTML = html;
+  await document.fonts.ready;
+  await Promise.all([...document.images].map((i) => i.decode()));
+  const fonts = [...document.fonts].filter((f) => f.status === 'loaded').map((f) => f.family.replace(/"/g, ''));
+  // Report anything cut off, overlapping or missing, so a bad picture is never saved.
+  const problems = [];
+  if (name !== 'logo' && name !== 'feature' && !fonts.includes('Fraunces') && name !== 'terminal') problems.push('Fraunces did not load');
+  for (const box of stage.querySelectorAll('.card, .term, .face, h1')) {
+    const edge = box.matches('h1') ? stage.getBoundingClientRect() : box.getBoundingClientRect();
+    for (const e of box.querySelectorAll('*')) { const r = e.getBoundingClientRect(); if (r.right > edge.right + 1 || r.bottom > edge.bottom + 1) problems.push(`cut off: ${e.tagName} ${e.textContent.slice(0, 40)}`); }
+  }
+  const foot = stage.querySelector('.foot')?.getBoundingClientRect();
+  if (foot) for (const e of stage.querySelectorAll('.cols td, .cols li')) { const r = e.getBoundingClientRect(); if (r.bottom > foot.top && r.left < foot.right) problems.push(`overlaps the last line: ${e.textContent}`); }
+  return { width, height, problems, text: stage.innerText };
+}
+</script>
+</html>

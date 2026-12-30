@@ -12,8 +12,8 @@ Copy each part into the listing form. The app owner creates the app, accepts the
 | Documentation | https://project-driver.com/botbadge/ |
 | Privacy policy | <app address>/privacy (served by the app) |
 | Support | <app address>/support (served by the app) |
-| Logo | `docs/listing/logo-400.png`, on background `#1E4FA3` |
-| Feature card | `docs/listing/feature-card-965x482.png`, white text |
+| Logo | `docs/listing/logo-400.png` (transparent), on background `#071326` |
+| Feature card | `docs/listing/feature-card-965x482.png`, white text. The left side is kept clear for it |
 
 ## Introductory description
 
