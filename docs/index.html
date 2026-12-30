@@ -6,53 +6,48 @@
 <title>BotBadge: every AI agent, accountable | Project Driver</title>
 <meta name="description" content="BotBadge is free and open source from Project Driver. Give each AI coding agent its own name on GitHub, only the access its job needs, a report card, and an off switch.">
 <link rel="canonical" href="https://project-driver.com/botbadge/">
+<link rel="icon" type="image/svg+xml" href="images/logo.svg">
+<meta property="og:image" content="https://project-driver.github.io/botbadge/images/social-preview.png">
+<meta name="twitter:card" content="summary_large_image">
 <meta property="og:title" content="BotBadge: every AI agent, accountable">
 <meta property="og:description" content="Give each AI coding agent its own name on GitHub, only the access its job needs, a report card, and an off switch. Free.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=Space+Grotesk:wght@500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,500&amp;family=IBM+Plex+Mono:wght@400;500&amp;family=Public+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
 <style>
-body{margin:0;background:#0A1220}
+body{margin:0;background:#050A18}
 *{box-sizing:border-box;min-width:0}
 a{color:#5EEAD4}a:hover{color:#99F6E4}
-.bb{font-family:Inter,system-ui,sans-serif;color:#E6E8EE;background:#0A1220;overflow-x:clip}
-.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+.bb{font-family:'Public Sans',system-ui,sans-serif;color:#E6E8EE;background:#050A18;overflow-x:clip}
+.mono{font-family:'IBM Plex Mono',ui-monospace,monospace}
 .wrap{max-width:1240px;margin:0 auto;padding-left:max(4vw,16px);padding-right:max(4vw,16px)}
-h1,h2,h3{font-family:'Space Grotesk',sans-serif;color:#fff;margin:0}
+h1,h2,h3{font-family:Fraunces,Georgia,serif;font-weight:600;color:#fff;margin:0}h1 em,h2 em{font-weight:500;color:#5EEAD4}
 h2{font-size:clamp(32px,4vw,48px);letter-spacing:-0.02em;line-height:1.05}
-.lead{color:#A9B0BE;font-size:18px;line-height:1.6;max-width:640px}
+.lead{color:#CDDDE6;font-size:18px;line-height:1.6;max-width:640px}
 .btn{display:inline-flex;align-items:center;min-height:48px;padding:0 24px;border-radius:10px;font-weight:600;text-decoration:none}
 .btn.main{background:#5EEAD4;color:#062A26}.btn.main:hover{background:#99F6E4;color:#062A26}
 .btn.line{border:1px solid #2E3340;color:#E6E8EE;font-weight:500}
-.cmd{font-family:'JetBrains Mono',monospace;border:1px solid #2E3340;border-radius:10px;padding:13px 18px;font-size:15px;color:#E6E8EE;background:#0D1728}
+.cmd{font-family:'IBM Plex Mono',monospace;border:1px solid #2E3340;border-radius:10px;padding:13px 18px;font-size:15px;color:#E6E8EE;background:#071326}
 .cmd b{color:#5EEAD4;font-weight:500}
 
-.pdh{background:#fff;border-bottom:1px solid #E2E9F3;font-family:Inter,sans-serif;position:relative}
+.pdh{background:#fff;border-bottom:1px solid #E2E9F3;font-family:'Public Sans',sans-serif;position:relative}
 .pdhin{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;padding-top:16px;padding-bottom:16px}
 .pdlogo{color:#0E1B30;font-size:18px;font-weight:700}.pdh nav{display:flex;flex-wrap:wrap;gap:22px;align-items:center;font-size:15px;color:#0E1B30}
-.pdbtn{background:#2D6BF0;color:#fff;border-radius:8px;padding:9px 16px;font-weight:600}
-.pdnote{position:absolute;right:8px;bottom:-22px;font-size:11px;color:#7C8CA6;z-index:3}
-.pdf{background:#070E1A;color:#9DAEC6;font-size:14px;padding:36px 0;border-top:1px solid #17233A}
+.pdbtn{background:#2DD4BF;color:#fff;border-radius:8px;padding:9px 16px;font-weight:600}
+.pdnote{position:absolute;right:8px;bottom:-22px;font-size:11px;color:#A9C1CD;z-index:3}
+.pdf{background:#040E1C;color:#9DAEC6;font-size:14px;padding:36px 0;border-top:1px solid #14303F}
 .pdfin{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}@media(max-width:800px){.pdfin{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .pdf b{color:#E8EEF7;display:block;margin-bottom:8px}
 .sub{position:sticky;top:0}
-.bbf{border-top:1px solid #17233A;background:#070E1A}
+.bbf{border-top:1px solid #14303F;background:#040E1C}
 .bbfin{display:flex;flex-wrap:wrap;gap:20px;padding-top:48px;padding-bottom:32px;align-items:stretch}
 .bbfin>*{flex:1 1 300px}
-.pwl{display:block;font-size:13px;color:#7C8CA6}.pdmark{display:inline-block;margin-top:4px;font-family:'Space Grotesk',sans-serif;font-size:26px;font-weight:700;color:#fff;text-decoration:none}
+.pwl{display:block;font-size:13px;color:#A9C1CD}.pdmark{display:inline-block;margin-top:4px;font-family:Fraunces,Georgia,serif;font-size:26px;font-weight:700;color:#fff;text-decoration:none}
 .pw p{color:#9DAEC6;line-height:1.6;margin:10px 0 0;max-width:360px}
-.fc{display:flex;flex-direction:column;gap:8px;border:1px solid #1E2B42;background:#0D1728;border-radius:14px;padding:22px;text-decoration:none;color:#C9D4E6}
-.fc:hover{border-color:#2D6BF0}.fc b{color:#fff;font-family:'Space Grotesk',sans-serif;font-size:20px}.fc span{line-height:1.55;font-size:15px}.fc i{font-style:normal;color:#7FA8F7;font-weight:600;margin-top:auto}
-.bbl{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;padding-top:20px;padding-bottom:28px;border-top:1px solid #17233A;font-size:14px;color:#7C8CA6}.bbl a{color:#7C8CA6}
-/* hero background: circuit traces with travelling light */
-.hero{position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(1100px 600px at 78% 30%,#0F2E33 0%,#0A1220 62%)}
-.hero .grid{position:absolute;inset:0;z-index:-2;background-image:linear-gradient(#ffffff08 1px,transparent 1px),linear-gradient(90deg,#ffffff08 1px,transparent 1px);background-size:48px 48px;mask-image:radial-gradient(ellipse at 70% 40%,#000 20%,transparent 75%)}
-.hero svg.traces{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
-.traces path{fill:none;stroke:#1E2B42;stroke-width:1.5}
-.traces .pulse{stroke:#5EEAD4;stroke-width:2;stroke-dasharray:60 900;stroke-linecap:round;animation:run 7s linear infinite}
-.traces .pulse.b{animation-duration:9s;animation-delay:-3s}
-.traces .pulse.c{animation-duration:11s;animation-delay:-6s;stroke:#99F6E4}
-.traces circle{fill:#5EEAD4;opacity:.55}
-@keyframes run{from{stroke-dashoffset:960}to{stroke-dashoffset:0}}
+.fc{display:flex;flex-direction:column;gap:8px;border:1px solid #1C4150;background:#071326;border-radius:14px;padding:22px;text-decoration:none;color:#C9D4E6}
+.fc:hover{border-color:#2DD4BF}.fc b{color:#fff;font-family:Fraunces,Georgia,serif;font-size:20px}.fc span{line-height:1.55;font-size:15px}.fc i{font-style:normal;color:#5EEAD4;font-weight:600;margin-top:auto}
+.bbl{display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;padding-top:20px;padding-bottom:28px;border-top:1px solid #14303F;font-size:14px;color:#A9C1CD}.bbl a{color:#A9C1CD}
+.hero{position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(1100px 600px at 78% 30%,#0D4A55 0%,#050A18 62%)}
+.hero .grid{position:absolute;inset:0;z-index:-2;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='68' height='117.8' viewBox='0 0 34 58.89'%3E%3Cpath d='M17 0v9.81L0 19.63v19.63l17 9.82v9.81M17 9.81l17 9.82v19.63l-17 9.82' fill='none' stroke='%235eead4' stroke-opacity='.16' stroke-width='.6'/%3E%3C/svg%3E");mask-image:radial-gradient(ellipse at 70% 40%,#000 20%,transparent 75%)}
 
 .top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;padding-top:22px;padding-bottom:22px}
 .top nav{display:flex;flex-wrap:wrap;gap:22px;align-items:center;font-size:15px}
@@ -62,49 +57,40 @@ h2{font-size:clamp(32px,4vw,48px);letter-spacing:-0.02em;line-height:1.05}
 .heroin h1{font-size:clamp(44px,6vw,72px);line-height:1.02;letter-spacing:-0.035em}
 .heroin .lead{margin-top:22px;font-size:20px}
 .ctas{margin-top:32px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-.note{margin-top:14px;font-size:14px;color:#7A8194}
+.note{margin-top:14px;font-size:14px;color:#A9C1CD}
 
-/* live demo window */
-.demo{position:relative;background:#111C30;border:1px solid #22314D;border-radius:16px;box-shadow:0 30px 80px -20px #000c,0 0 0 1px #5EEAD40f;overflow:hidden}
-.bar{display:flex;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid #1E2B42;font-size:13px;color:#7A8194}
-.bar i{width:11px;height:11px;border-radius:50%;background:#22314D;display:inline-block}
-.bar span{margin-left:8px}
-.term{padding:20px 22px 8px;font-size:14px;line-height:1.8;color:#C3C8D4;min-height:200px}
-.term p{margin:0;opacity:0;animation:show 16s infinite}
-.term .d{color:#7A8194}.term .ok{color:#5EEAD4}.term .w{color:#fff}
-.l1{animation-delay:0s!important}.l2{animation-delay:1s!important}.l3{animation-delay:1.8s!important}.l4{animation-delay:3s!important}.l5{animation-delay:4s!important}.l6{animation-delay:4.8s!important}
-@keyframes show{0%{opacity:0;transform:translateY(4px)}3%,88%{opacity:1;transform:none}96%,100%{opacity:0}}
-.pr{margin:4px 16px 18px;border:1px solid #22314D;border-radius:12px;background:#0B1426;padding:14px 16px;opacity:0;animation:pr 16s infinite;animation-delay:6.2s}
-@keyframes pr{0%{opacity:0;transform:translateY(16px) scale(.98)}4%,84%{opacity:1;transform:none}92%,100%{opacity:0}}
-.pr .who{display:flex;align-items:center;gap:10px;font-size:14px;color:#C3C8D4;flex-wrap:wrap}
-.av{width:28px;height:28px;border-radius:7px;background:linear-gradient(135deg,#5EEAD4,#0E7C6E);display:grid;place-items:center;flex:none}
-.tag{font-size:12px;border:1px solid #2E3340;border-radius:20px;padding:2px 8px;color:#9EA5B4}
-.tag.t{border-color:#5EEAD455;color:#5EEAD4}
-.checks{margin-top:12px;display:grid;gap:6px;font-size:13px;color:#A9B0BE}
-.checks div{display:flex;gap:8px;align-items:center}
-.dot{width:8px;height:8px;border-radius:50%;background:#5EEAD4;flex:none}.dot.y{background:#F4C95D}
+/* the shield */
+.shield{position:relative;width:min(100%,400px);margin:0 auto}
+.shield img{display:block;width:100%;height:auto}
+.face{position:absolute;inset:14% 8% 20%;display:flex;flex-direction:column;align-items:center;gap:9px;text-align:center}
+.hex{width:26%;aspect-ratio:.9;display:grid;place-items:center;background:linear-gradient(160deg,#99F6E4,#14B8A6 58%,#0D7D77);clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%)}
+.hex svg{width:56%}
+.face b{font:600 clamp(24px,7vw,34px)/1.1 Fraunces,Georgia,serif;color:#fff;max-width:250px}
+.slug{font-size:clamp(12px,3.6vw,15px);padding:7px 11px;border:1px solid #5EEAD488;border-radius:8px;background:#04111F;color:#D5FBF4}
+.perm{font-size:13px;padding:4px 9px;border-radius:6px;background:#5EEAD422;color:#D5FBF4}
+.shot{margin:40px 0 0}.shot img{display:block;width:100%;height:auto;border-radius:14px}.shot figcaption{margin-top:12px;font-size:14px;color:#A9C1CD}
 
 /* four promises */
-.four{border-top:1px solid #17233A;border-bottom:1px solid #17233A;background:#0D1728}
+.four{border-top:1px solid #14303F;border-bottom:1px solid #14303F;background:#071326}
 .fourin{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0}
 @media(max-width:900px){.fourin{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.fourin{grid-template-columns:minmax(0,1fr)}}
-.p4{padding:40px 28px;border-left:1px solid #17233A}
+.p4{padding:40px 28px;border-left:1px solid #14303F}
 .p4:first-child{border-left:0}
 .p4 svg{width:44px;height:44px}
 .p4 h3{margin-top:18px;font-size:22px}
-.p4 p{margin:8px 0 0;color:#9EA5B4;line-height:1.6;font-size:16px}
+.p4 p{margin:8px 0 0;color:#BDD0DC;line-height:1.6;font-size:16px}
 
 .roam{padding-top:88px}.roamg{margin-top:28px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
 @media(max-width:800px){.roamg{grid-template-columns:minmax(0,1fr)}}
-.rz{border-radius:16px;padding:24px;border:1px solid #1E2B42;background:#111C30}
-.rz .lvl{display:flex;gap:6px;margin-bottom:16px}.rz .lvl i{height:6px;flex:1;border-radius:6px;background:#1E2B42}.rz .lvl i.on{background:#5EEAD4}
-.rz h3{font-size:22px}.rz .who{color:#5EEAD4;font-size:14px;margin-top:4px;font-weight:500}.rz p{margin:10px 0 0;color:#9EA5B4;line-height:1.55}
+.rz{border-radius:16px;padding:24px;border:1px solid #1C4150;background:#0B1B33}
+.rz .lvl{display:flex;gap:6px;margin-bottom:16px}.rz .lvl i{height:6px;flex:1;border-radius:6px;background:#1C4150}.rz .lvl i.on{background:#5EEAD4}
+.rz h3{font-size:22px}.rz .who{color:#5EEAD4;font-size:14px;margin-top:4px;font-weight:500}.rz p{margin:10px 0 0;color:#BDD0DC;line-height:1.55}
 .ba{padding-top:96px}.bag{margin-top:28px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
 @media(max-width:800px){.bag{grid-template-columns:minmax(0,1fr)}}
-.hist{border-radius:14px;border:1px solid #1E2B42;background:#111C30;overflow:hidden}
-.hist .t{padding:12px 16px;border-bottom:1px solid #1E2B42;font-size:14px;color:#9DAEC6;display:flex;justify-content:space-between}
-.hist .e{display:flex;gap:12px;align-items:center;padding:11px 16px;border-top:1px solid #17233A;font-size:14px}
+.hist{border-radius:14px;border:1px solid #1C4150;background:#0B1B33;overflow:hidden}
+.hist .t{padding:12px 16px;border-bottom:1px solid #1C4150;font-size:14px;color:#9DAEC6;display:flex;justify-content:space-between}
+.hist .e{display:flex;gap:12px;align-items:center;padding:11px 16px;border-top:1px solid #14303F;font-size:14px}
 .hist .e:first-of-type{border-top:0}.hist .m{color:#9DAEC6;font-size:12.5px}
 .pp{width:26px;height:26px;border-radius:50%;background:#C9B8A6;flex:none}.pb{width:26px;height:26px;border-radius:7px;flex:none;background:linear-gradient(135deg,#99F6E4,#0E7C6E)}
 .pb.r{background:linear-gradient(135deg,#C4B5FD,#5B3FD1)}.pb.g{background:linear-gradient(135deg,#86EFAC,#15803D)}
@@ -114,48 +100,48 @@ h2{font-size:clamp(32px,4vw,48px);letter-spacing:-0.02em;line-height:1.05}
 .steps{margin-top:40px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px;counter-reset:s}
 @media(max-width:900px){.steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.steps{grid-template-columns:minmax(0,1fr)}}
-.st{position:relative;background:#111C30;border:1px solid #1E2B42;border-radius:14px;padding:18px;overflow:hidden;animation:lit 12s infinite}
+.st{position:relative;background:#0B1B33;border:1px solid #1C4150;border-radius:14px;padding:18px;overflow:hidden;animation:lit 12s infinite}
 .st:nth-child(2){animation-delay:3s}.st:nth-child(3){animation-delay:6s}.st:nth-child(4){animation-delay:9s}
-@keyframes lit{0%,24%{border-color:#5EEAD4;box-shadow:0 0 0 1px #5EEAD455,0 18px 50px -20px #5EEAD455}26%,100%{border-color:#1E2B42;box-shadow:none}}
-.st .n{font-family:'Space Grotesk',sans-serif;color:#5EEAD4;font-weight:600;font-size:14px}
+@keyframes lit{0%,24%{border-color:#5EEAD4;box-shadow:0 0 0 1px #5EEAD455,0 18px 50px -20px #5EEAD455}26%,100%{border-color:#1C4150;box-shadow:none}}
+.st .n{font-family:Fraunces,Georgia,serif;color:#5EEAD4;font-weight:600;font-size:14px}
 .st h3{font-size:20px;margin-top:6px}
-.st p{margin:6px 0 14px;color:#9EA5B4;font-size:15px;line-height:1.55}
-.mini{border-radius:10px;background:#0A1220;border:1px solid #1E2B42;padding:12px;font-size:12.5px;line-height:1.7;color:#C3C8D4;min-height:118px}
-.mini .ok{color:#5EEAD4}.mini .d{color:#7A8194}.mini .r{color:#F28B82}
-.gbtn{display:inline-block;margin-top:6px;background:#238636;color:#fff;border-radius:6px;padding:5px 10px;font-weight:600;font-family:Inter,sans-serif;font-size:12px}
-.vid{margin-top:22px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;color:#7A8194;font-size:14px}
+.st p{margin:6px 0 14px;color:#BDD0DC;font-size:15px;line-height:1.55}
+.mini{border-radius:10px;background:#050A18;border:1px solid #1C4150;padding:12px;font-size:12.5px;line-height:1.7;color:#C3C8D4;min-height:118px}
+.mini .ok{color:#5EEAD4}.mini .d{color:#A9C1CD}.mini .r{color:#F28B82}
+.gbtn{display:inline-block;margin-top:6px;background:#238636;color:#fff;border-radius:6px;padding:5px 10px;font-weight:600;font-family:'Public Sans',sans-serif;font-size:12px}
+.vid{margin-top:22px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;color:#A9C1CD;font-size:14px}
 
 /* report card */
-.rc{background:linear-gradient(180deg,#0D1728,#0A1220);border-top:1px solid #17233A}
+.rc{background:linear-gradient(180deg,#071326,#050A18);border-top:1px solid #14303F}
 .rcin{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:56px;align-items:center;padding-top:96px;padding-bottom:96px}
 @media(max-width:900px){.rcin{grid-template-columns:minmax(0,1fr)}}
-.card{background:#111C30;border:1px solid #1E2B42;border-radius:16px;padding:22px;overflow-x:auto}
-.row{display:grid;grid-template-columns:minmax(150px,1.6fr) repeat(3,minmax(54px,.6fr)) minmax(120px,1.3fr);gap:10px;align-items:center;padding:12px 0;border-top:1px solid #17233A;font-size:14px;min-width:520px}
-.row.h{border-top:0;color:#7A8194;font-size:13px}
+.card{background:#0B1B33;border:1px solid #1C4150;border-radius:16px;padding:22px;overflow-x:auto}
+.row{display:grid;grid-template-columns:minmax(150px,1.6fr) repeat(3,minmax(54px,.6fr)) minmax(120px,1.3fr);gap:10px;align-items:center;padding:12px 0;border-top:1px solid #14303F;font-size:14px;min-width:520px}
+.row.h{border-top:0;color:#A9C1CD;font-size:13px}
 .row b{color:#fff;font-weight:500}
-.meter{height:8px;border-radius:8px;background:#1E2B42;overflow:hidden}.meter i{display:block;height:100%;background:#5EEAD4;border-radius:8px;animation:grow 2.4s ease-out both}
+.meter{height:8px;border-radius:8px;background:#1C4150;overflow:hidden}.meter i{display:block;height:100%;background:#5EEAD4;border-radius:8px;animation:grow 2.4s ease-out both}
 .meter.y i{background:#F4C95D}
 @keyframes grow{from{width:0}}
-.samp{margin-top:10px;font-size:13px;color:#6B7280}
+.samp{margin-top:10px;font-size:13px;color:#A9C1CD}
 
 /* agents + security + relay */
 .agents{padding-top:96px;padding-bottom:40px}
 .chips{margin-top:28px;display:flex;flex-wrap:wrap;gap:12px}
-.chip svg{width:26px;height:26px;fill:#C9D4E6;opacity:.85;flex:none}.chip{display:flex;gap:12px;align-items:center;border:1px solid #22314D;background:#111C30;border-radius:12px;padding:14px 18px;font-size:15px}
-.chip code{display:block;margin-top:4px;color:#5EEAD4;font-family:'JetBrains Mono',monospace;font-size:13px}
+.chip svg{width:26px;height:26px;fill:#C9D4E6;opacity:.85;flex:none}.chip{display:flex;gap:12px;align-items:center;border:1px solid #1F4A58;background:#0B1B33;border-radius:12px;padding:14px 18px;font-size:15px}
+.chip code{display:block;margin-top:4px;color:#5EEAD4;font-family:'IBM Plex Mono',monospace;font-size:13px}
 .sec{padding-top:64px;padding-bottom:96px;display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:56px}
 @media(max-width:900px){.sec{grid-template-columns:minmax(0,1fr)}}
 .sec ul{margin:0;padding:0;list-style:none;display:grid;gap:16px;font-size:17px;line-height:1.55}
 .sec li{display:flex;gap:14px}.sec li::before{content:"";flex:none;width:10px;height:10px;margin-top:9px;border-radius:3px;background:#5EEAD4}
-.relay{margin-bottom:96px;border-radius:20px;padding:40px;display:flex;flex-wrap:wrap;gap:28px;align-items:center;justify-content:space-between;background:radial-gradient(600px 300px at 0% 0%,#123B37,#111C30 70%);border:1px solid #1E2B42}
+.relay{margin-bottom:96px;border-radius:20px;padding:40px;display:flex;flex-wrap:wrap;gap:28px;align-items:center;justify-content:space-between;background:radial-gradient(600px 300px at 0% 0%,#123B37,#0B1B33 70%);border:1px solid #1C4150}
 .relay h2{font-size:clamp(24px,2.6vw,32px);line-height:1.2;max-width:720px}
-.relay p{margin:12px 0 0;color:#A9B0BE;line-height:1.6;max-width:640px}
+.relay p{margin:12px 0 0;color:#CDDDE6;line-height:1.6;max-width:640px}
 .end{text-align:center;padding-bottom:104px}
 .end .ctas{justify-content:center}
-footer{border-top:1px solid #17233A}
-footer .wrap{padding-top:28px;padding-bottom:28px;display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;font-size:14px;color:#8A91A0}
-footer a{color:#8A91A0}
-@media (prefers-reduced-motion:reduce){*{animation:none!important}.term p,.pr{opacity:1!important}}
+footer{border-top:1px solid #14303F}
+footer .wrap{padding-top:28px;padding-bottom:28px;display:flex;flex-wrap:wrap;gap:16px;justify-content:space-between;font-size:14px;color:#A9C1CD}
+footer a{color:#A9C1CD}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
 </style>
 </head>
 <body>
@@ -163,21 +149,11 @@ footer a{color:#8A91A0}
 
 <section class="hero" id="top">
 <div class="grid" aria-hidden="true"></div>
-<svg class="traces" viewBox="0 0 1440 820" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-<path d="M0 640 H380 L440 580 H760 L820 520 H1440"></path>
-<path d="M0 200 H260 L320 260 H700 L760 200 H1100 L1160 140 H1440"></path>
-<path d="M600 820 V700 L660 640 V430 L720 370 H1440"></path>
-<path d="M1440 760 H1180 L1120 700 V560"></path>
-<path class="pulse" d="M0 640 H380 L440 580 H760 L820 520 H1440"></path>
-<path class="pulse b" d="M0 200 H260 L320 260 H700 L760 200 H1100 L1160 140 H1440"></path>
-<path class="pulse c" d="M600 820 V700 L660 640 V430 L720 370 H1440"></path>
-<circle cx="440" cy="580" r="4"></circle><circle cx="820" cy="520" r="4"></circle><circle cx="760" cy="200" r="4"></circle><circle cx="720" cy="370" r="4"></circle><circle cx="1120" cy="560" r="4"></circle>
-</svg>
 
 <header class="wrap top">
 <a href="#top" style="display:flex;align-items:center;gap:10px;text-decoration:none;color:#fff">
-<svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#5EEAD4" stroke-width="2.5"></circle><circle cx="16" cy="16" r="8" fill="none" stroke="#5EEAD4" stroke-width="2.5" stroke-dasharray="3 2.2"></circle><circle cx="16" cy="16" r="3" fill="#5EEAD4"></circle></svg>
-<span style="font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:22px">BotBadge</span>
+<img src="images/logo.svg" width="36" height="36" alt="">
+<span style="font-family:Fraunces,Georgia,serif;font-weight:700;font-size:22px">BotBadge</span>
 </a>
 <nav aria-label="Main">
 <a href="#action">See it in action</a>
@@ -190,7 +166,7 @@ footer a{color:#8A91A0}
 
 <div class="wrap heroin">
 <div>
-<h1>Every AI agent, accountable.</h1>
+<h1>Give every AI agent its <em>own GitHub badge.</em></h1>
 <p class="lead">Give each agent its own name on GitHub, only the access its job needs, a report card, and an off switch. Works with Claude Code, Codex, Cursor and your own agents.</p>
 <div class="ctas">
 <a class="btn main" href="#install">Get started free</a>
@@ -199,23 +175,10 @@ footer a{color:#8A91A0}
 <p class="note">Free on any GitHub plan. Keys never leave your computer.</p>
 </div>
 
-<div class="demo" role="img" aria-label="Animated demo: setting up a bot, running Claude Code as that bot, and its pull request showing the bot's name and checks">
-<div class="bar"><i></i><i></i><i></i><span>Terminal</span></div>
-<div class="term mono">
-<p class="l1"><span class="d">$</span> botbadge setup --product Acme --org acme</p>
-<p class="l2"><span class="ok">✓</span> Created <span class="w">Acme Software Engineer</span> on GitHub</p>
-<p class="l3"><span class="ok">✓</span> Key locked in your computer's vault</p>
-<p class="l4"><span class="d">$</span> botbadge run software-engineer --engine claude -- claude</p>
-<p class="l5"><span class="ok">✓</span> One-hour pass for acme/web only</p>
-<p class="l6"><span class="ok">✓</span> Pushed 3 commits, opened pull request #412</p>
-</div>
-<div class="pr">
-<div class="who"><span class="av"><svg width="16" height="16" viewBox="0 0 32 32"><circle cx="16" cy="16" r="10" fill="none" stroke="#062A26" stroke-width="4"></circle><circle cx="16" cy="16" r="3.5" fill="#062A26"></circle></svg></span><b style="color:#fff;font-weight:600">acme-software-engineer</b><span class="tag">bot</span><span>opened #412 · Add order export</span><span class="tag t">by: software-engineer</span></div>
-<div class="checks">
-<div><span class="dot"></span>Agent provenance: written by Acme Software Engineer, sent by Dana</div>
-<div><span class="dot y"></span>Waiting for a human approval before merge</div>
-</div>
-</div>
+<div class="shield" role="img" aria-label="A green shield carrying the badge of the Acme Software Engineer bot">
+<img src="images/shield.svg" width="440" height="584" alt="">
+<div class="face"><span class="hex"><svg viewBox="0 0 24 24" fill="none" stroke="#04222C" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/></svg></span>
+<b>Acme Software Engineer</b><span class="mono slug">acme-software-engineer[bot]</span><span class="mono perm">contents: write</span><span class="mono perm">pull_requests: write</span></div>
 </div>
 </div>
 </section>
@@ -228,7 +191,7 @@ footer a{color:#8A91A0}
 </div>
 <div class="p4">
 <svg viewBox="0 0 44 44" aria-hidden="true"><path d="M6 36V14M16 36V10M28 36V10M38 36V14M4 20h36M4 30h36" stroke="#5EEAD4" stroke-width="2.4" stroke-linecap="round" fill="none"></path></svg>
-<h3>Fence it</h3><p>Each bot reaches only the repos you pick and only its job. The reviewer can't push. Nothing merges without a person.</p>
+<h3>Fence it</h3><p>Each bot reaches only the repos you pick and only its job. The reviewer can't push.</p>
 </div>
 <div class="p4">
 <svg viewBox="0 0 44 44" aria-hidden="true"><rect x="6" y="24" width="7" height="14" rx="2" fill="#123B37" stroke="#5EEAD4" stroke-width="2"></rect><rect x="18.5" y="14" width="7" height="24" rx="2" fill="#123B37" stroke="#5EEAD4" stroke-width="2"></rect><rect x="31" y="6" width="7" height="32" rx="2" fill="#5EEAD4"></rect></svg>
@@ -264,9 +227,9 @@ footer a{color:#8A91A0}
 <h2>Stalls, pasture or free range</h2>
 <p class="lead" style="margin-top:14px">Pick how far each bot can roam. GitHub enforces the fence, whatever mode your agent runs in.</p>
 <div class="roamg">
-<div class="rz"><div class="lvl"><i class="on"></i><i></i><i></i></div><h3>Stalls</h3><div class="who">Code Reviewer</div><p>Reads code and comments on pull requests. Can't change anything.</p></div>
-<div class="rz"><div class="lvl"><i class="on"></i><i class="on"></i><i></i></div><h3>Pasture</h3><div class="who">Software Engineer</div><p>Writes code on its own branches and opens pull requests. Can't merge.</p></div>
-<div class="rz"><div class="lvl"><i class="on"></i><i class="on"></i><i class="on"></i></div><h3>Free range</h3><div class="who">Release Engineer</div><p>Merges into main, after checks pass and a person approves.</p></div>
+<div class="rz"><div class="lvl"><i class="on"></i><i></i><i></i></div><h3>Stalls</h3><div class="who">Code Reviewer</div><p>Reads code and comments on pull requests. Can't push code.</p></div>
+<div class="rz"><div class="lvl"><i class="on"></i><i class="on"></i><i></i></div><h3>Pasture</h3><div class="who">Software Engineer</div><p>Pushes branches and opens pull requests. Protect main with a branch rule to decide who merges.</p></div>
+<div class="rz"><div class="lvl"><i class="on"></i><i class="on"></i><i class="on"></i></div><h3>Free range</h3><div class="who">Release Engineer</div><p>Also reads checks, so it can merge once they pass. Your branch rules decide whether a person must approve.</p></div>
 </div>
 </section>
 
@@ -279,10 +242,12 @@ footer a{color:#8A91A0}
 <div class="st"><span class="n">Step 2</span><h3>Pick repos</h3><p>On GitHub's own screen, choose where it may work.</p>
 <div class="mini">◉ Only select repositories<br><span class="ok">✓</span> acme/web<br><span class="d">☐ acme/billing</span><br><span class="gbtn">Install</span></div></div>
 <div class="st"><span class="n">Step 3</span><h3>Run your agent</h3><p>Use your agent as normal. It works under the bot's name.</p>
-<div class="mini mono"><span class="d">$</span> botbadge run software-engineer --engine codex -- codex<br><span class="ok">✓</span> acme/web · 60 min<br><span class="r">✗</span> acme/billing: not allowed</div></div>
+<div class="mini mono"><span class="d">$</span> botbadge run software-engineer --engine codex -- codex<br><span class="d">Its access: one repository, one hour.</span></div></div>
 <div class="st"><span class="n">Step 4</span><h3>Review and grade</h3><p>Approve its pull requests like a teammate's. Check its report card.</p>
 <div class="mini">#412 by <span class="ok">acme-software-engineer</span><br>Approved by Dana · Merged<br><span class="d">Report card: 9 of 10 merged</span></div></div>
 </div>
+<figure class="shot"><a href="images/terminal.png"><img src="images/terminal.png" width="1600" height="1050" loading="lazy" alt="Terminal: a commit made through BotBadge is authored by acme-software-engineer[bot] and records the role, computer, engine and requester. After botbadge pause software-engineer, the next run is refused."></a>
+<figcaption>Real output from the BotBadge command line and git. GitHub is simulated. Select the picture to see it full size.</figcaption></figure>
 <p class="vid">A full screen recording of a real bot at work is coming when the app goes live on GitHub.</p>
 </section>
 
@@ -338,7 +303,9 @@ footer a{color:#8A91A0}
 <h2>Free for everyone. Forever.</h2>
 <p class="lead" style="margin:14px auto 0">Public and private repos, personal accounts and organizations. No card, no seat limits.</p>
 <div class="ctas">
-<span class="cmd"><b>$</b> botbadge setup --product Acme --org acme</span>
+<span class="cmd"><b>$</b> botbadge run software-engineer --engine Codex -- codex</span>
+<a class="btn main" href="https://github.com/Project-Driver/botbadge#quickstart">Follow the quickstart</a>
+<a class="btn line" href="https://github.com/Project-Driver/botbadge/blob/main/docs/sdk.md">CLI and SDK reference</a>
 <a class="btn line" href="https://github.com/Project-Driver/botbadge/tree/main/packages/app">Set up the GitHub pull request check</a>
 </div>
 </section>
