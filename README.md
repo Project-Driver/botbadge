@@ -27,10 +27,12 @@ botbadge doctor
 **1. Create your bots.** GitHub opens once for each of the three roles. Press **Create GitHub App**, then **Install**, and pick the repositories that bot may use.
 
 ```sh
-botbadge setup --product Acme --org your-organization
+botbadge setup --product your-product --org your-organization
 ```
 
-For a personal account, use `BOTBADGE_OWNER=your-username botbadge setup --product Acme` instead.
+Change `your-product` to the name your bots will carry: up to 16 letters, numbers and spaces, no hyphens, in quotes if it has a space (`"Acme Shop"`). Change `your-organization` to your organization's name as it appears in its GitHub address, after `github.com/`.
+
+For a personal account, use `BOTBADGE_OWNER=your-username botbadge setup --product your-product` instead, with your GitHub username and your product name.
 
 **2. Run your agent as a bot.** Do this in a clone of a repository you installed the bot on. Everything after `--` is your own command.
 
