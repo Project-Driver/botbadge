@@ -46,4 +46,4 @@ If you discover a credential isolation bug, key leakage path, or privilege escal
 
 ## License
 
-By contributing to BotBadge, you agree that your contributions will be licensed under the MIT License (see [LICENSE](./LICENSE)).
+By contributing to BotBadge, you agree that your contributions will be licensed under the Apache License 2.0 (see [LICENSE](./LICENSE)). The license does not cover our names and logos (see [TRADEMARKS.md](./TRADEMARKS.md)).

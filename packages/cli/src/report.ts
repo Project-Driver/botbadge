@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 // Bot report card: plain counts from GitHub's own records. No AI, no cost.
 
 export interface PullLite {

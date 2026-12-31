@@ -35,7 +35,7 @@ AI coding tools open pull requests that look like yours. BotBadge adds one check
 
 **It cannot change your code.** BotBadge can read pull requests and write checks and labels. It cannot push or merge, and it keeps no data.
 
-Free and open source, under the MIT license.
+Free and open source, under the Apache 2.0 license. The BotBadge name and logo are [trademarks](https://github.com/Project-Driver/botbadge/blob/main/TRADEMARKS.md) of Project Driver LLC.
 
 ## Permissions
 

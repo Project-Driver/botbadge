@@ -1,6 +1,6 @@
 # `@botbadge/app`
 
-Free, MIT-licensed **BotBadge companion GitHub App** running on Cloudflare Workers with **zero external runtime dependencies** (pure Web Crypto API + standard `fetch`).
+Free, Apache 2.0 licensed **BotBadge companion GitHub App** running on Cloudflare Workers with **zero external runtime dependencies** (pure Web Crypto API + standard `fetch`).
 
 What it does on your pull requests:
 - Reads BotBadge provenance from bot authors (`*[bot]`), PR bodies, and commit trailers (`Bot-Role`, `Ran-on`, `Engine`, `Model`, `Agent`, `Lane`, `Requested-by`, `Requester-kind`, `Task`, `Tier`, `Reviewed-by`, `Review-verdict`).
@@ -101,4 +101,4 @@ Privacy: [PRIVACY.md](../../PRIVACY.md). Help: [SUPPORT.md](../../SUPPORT.md). L
 
 ## License
 
-MIT
+[Apache License 2.0](LICENSE). The license covers the code, not the BotBadge name or logo: see [Trademarks](https://github.com/Project-Driver/botbadge/blob/main/TRADEMARKS.md).

@@ -2,7 +2,7 @@
   "name": "@botbadge/onboard",
   "version": "0.1.0",
   "description": "GitHub App manifest onboarding for BotBadge: a local 127.0.0.1 callback that creates a GitHub App and keeps its key on your machine. Zero runtime dependencies.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -27,7 +27,8 @@
     "dist/*.js",
     "dist/*.d.ts",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "author": "Project Driver LLC (https://project-driver.com)",
   "homepage": "https://project-driver.com/botbadge/",

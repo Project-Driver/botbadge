@@ -346,6 +346,7 @@ test('Worker endpoints: GET /, GET /health, GET /manifest, and invalid webhook s
   assert.equal(rootJsonRes.status, 200);
   const rootJson = (await rootJsonRes.json()) as Record<string, unknown>;
   assert.equal(rootJson.homepage, 'https://project-driver.com/botbadge/');
+  assert.equal(rootJson.license, 'Apache-2.0');
   assert.equal(rootJson.repository, undefined, 'nothing points at the source repository');
 
   const rootHtmlRes = await handleRequest(
