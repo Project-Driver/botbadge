@@ -1,6 +1,6 @@
 # @botbadge/cli
 
-Give every AI coding agent its own least-privilege GitHub App identity. Free and MIT-licensed, by [Project Driver](https://project-driver.com/botbadge/).
+Give every AI coding agent its own least-privilege GitHub App identity. Free and Apache 2.0 licensed, by [Project Driver](https://project-driver.com/botbadge/).
 
 ```sh
 npm install -g @botbadge/cli      # or: npx @botbadge/cli <command>
@@ -30,3 +30,7 @@ const result = verifyCommit('HEAD', '.', true);
 ```
 
 Questions: operations@project-driver.com · Source: https://github.com/Project-Driver/botbadge
+
+## License
+
+[Apache License 2.0](LICENSE). The license covers the code, not the BotBadge name or logo: see [Trademarks](https://github.com/Project-Driver/botbadge/blob/main/TRADEMARKS.md).

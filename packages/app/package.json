@@ -2,7 +2,7 @@
   "name": "@botbadge/app",
   "version": "0.2.0",
   "description": "BotBadge companion GitHub App for Cloudflare Workers: checks pull request provenance, blocks self-review, flags protected files and adds labels. Zero runtime dependencies.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -31,7 +31,8 @@
     "dist/*.js",
     "dist/*.d.ts",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "author": "Project Driver LLC (https://project-driver.com)",
   "homepage": "https://project-driver.com/botbadge/",
