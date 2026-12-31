@@ -5,10 +5,12 @@ Give every AI coding agent its own least-privilege GitHub App identity. Free and
 ```sh
 npm install -g @botbadge/cli      # or: npx @botbadge/cli <command>
 
-botbadge setup --product Acme --org acme          # click Create + Install once per role
+botbadge setup --product your-product --org your-organization   # click Create + Install once per role
 botbadge run software-engineer --engine Codex --requested-by alex -- git push -u origin my-branch
 botbadge pause software-engineer                  # stop that bot getting new tokens
 ```
+
+Change `your-product` to the name your bots will carry (up to 16 letters, numbers and spaces, no hyphens, in quotes if it has a space: `"Acme Shop"`), and `your-organization` to your organization's name as it appears in its GitHub address, after `github.com/`.
 
 - Three roles with fixed permissions: `software-engineer`, `code-reviewer` (cannot push), `release-engineer`.
 - One-hour tokens limited to one repository. Keys stay in your computer's own vault (macOS Keychain, Windows DPAPI, Linux libsecret).
