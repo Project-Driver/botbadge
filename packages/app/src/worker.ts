@@ -384,7 +384,7 @@ export async function handleRequest(
     return jsonResponse({
       app: 'botbadge',
       version: APP_VERSION,
-      license: 'MIT',
+      license: 'Apache-2.0',
       homepage: HOMEPAGE_URL,
       endpoints: {
         health: '/health',

@@ -1,6 +1,6 @@
 # BotBadge
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-0f766e?style=flat)](./LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache--2.0-0f766e?style=flat)](./LICENSE)
 [![Node.js 20 or newer](https://img.shields.io/badge/Node.js-20%20or%20newer-0b1b33?style=flat)](https://nodejs.org/)
 
 ![BotBadge: give every AI agent its own GitHub badge. A green shield carries the badge of the Acme Software Engineer bot, with write access to contents and pull requests.](docs/images/hero.webp)
@@ -99,5 +99,5 @@ And it stops a bot that approves its own work:
 - [Support](SUPPORT.md): how to get help or report a security problem.
 - [Contributing](CONTRIBUTING.md): how to build, test and send a change. To remake the pictures: `pnpm build && node tools/pictures/make.mjs`.
 
-BotBadge is open source under the [MIT License](LICENSE).
+BotBadge is open source under the [Apache License 2.0](LICENSE). The license covers the code, not the BotBadge name or logo: see [Trademarks](TRADEMARKS.md).
 Copyright 2026 [Project Driver LLC](https://project-driver.com/).
