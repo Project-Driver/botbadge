@@ -213,10 +213,12 @@ An unknown rule or a line it cannot read stops bot changes until the file is fix
 `--org` creates the bots under a GitHub organization. For a personal account, leave it out and name the account like this:
 
 ```sh
-BOTBADGE_OWNER=your-username botbadge setup --product Acme
+BOTBADGE_OWNER=your-username botbadge setup --product your-product
 ```
 
-You can also save both answers in `~/.botbadge/config.json`: `{ "owner": "your-username", "product": "Acme" }`.
+Change `your-username` to your GitHub username, and `your-product` to the name your bots will carry: up to 16 letters, numbers and spaces, no hyphens, in quotes if it has a space (`"Acme Shop"`).
+
+You can also save both answers in `~/.botbadge/config.json`: `{ "owner": "your-username", "product": "your-product" }`.
 
 ### Who-ran-it options
 
